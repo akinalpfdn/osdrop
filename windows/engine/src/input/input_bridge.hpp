@@ -14,6 +14,7 @@
 
 #include <osdrop/osdrop.h>
 #include <osdrop/sys/input_client.hpp>
+#include <osdrop/win/cursor_reload.hpp>
 #include <osdrop/win/forwarder.hpp>
 #include <osdrop/win/group_engine.hpp>
 #include <osdrop/win/injection.hpp>
@@ -121,6 +122,8 @@ private:
     void send_all(const std::vector<osdrop_input>& inputs);
     void begin_capture(const Began& began);
     void end_capture(const win::CaptureEnd& end);
+    void request_cursor_reload();
+    void reload_cursor_scheme();
     void watch(bool watching);
     void send_chords(const Chords& chords);
     void tick();
@@ -139,6 +142,7 @@ private:
     const LARGE_INTEGER frequency_;
     std::mutex mutex_;
     std::condition_variable wake_;
+    win::CursorReload cursor_reload_;
     std::deque<osdrop_input> pending_;
     std::optional<bool> control_change_; // the newest control state not passed on yet
     std::vector<CaptureChange> capture_changes_;
