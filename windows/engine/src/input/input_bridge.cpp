@@ -226,6 +226,7 @@ void InputBridge::run() {
             connect();
         }
         apply(work);
+        reload_cursor_scheme();
         tick();
     }
     client_.reset(); // OsdropInput ends the control and the capture, and releases what was pressed
@@ -240,7 +241,7 @@ InputBridge::Work InputBridge::take_work() {
     wake_.wait_for(lock, wait, [this] {
         return stopping_ || !pending_.empty() || control_change_.has_value() ||
                !capture_changes_.empty() || watching_changed_ || chords_changed_ || release_drag_ ||
-               reconnect_;
+               reconnect_ || cursor_reload_.ready();
     });
     watching_changed_ = false;
     chords_changed_ = false;
@@ -259,6 +260,10 @@ InputBridge::Work InputBridge::take_work() {
 
 void InputBridge::connect() {
     client_.reset();
+    {
+        const std::scoped_lock lock(mutex_);
+        cursor_reload_ = {};
+    }
     closed_ = false;
     watching_ = false;    // a new OsdropInput watches nothing yet
     chords_sent_.reset(); // and has the default chords
@@ -393,6 +398,10 @@ void InputBridge::send_all(const std::vector<osdrop_input>& inputs) {
 }
 
 void InputBridge::begin_capture(const Began& began) {
+    {
+        const std::scoped_lock lock(mutex_);
+        cursor_reload_.capture_started();
+    }
     const POINT home = cursor_position();
     const POINT park = park_point(home);
     if (listener_.parking) {
@@ -419,13 +428,14 @@ void InputBridge::begin_capture(const Began& began) {
 
 void InputBridge::end_capture(const win::CaptureEnd& end) {
     const POINT at{.x = win::Injection::pixel(end.x), .y = win::Injection::pixel(end.y)};
+    bool stop_sent = false;
     if (client_) {
         // Caps Lock as the user left it on the other computers, while injection is still allowed.
         for (const protocol::Request& request :
              injection_.requests(caps_lock(end.caps_lock), caps_lock_on())) {
             static_cast<void>(client_->send(request));
         }
-        static_cast<void>(client_->send(protocol::StopCapture{.x = at.x, .y = at.y}));
+        stop_sent = client_->send(protocol::StopCapture{.x = at.x, .y = at.y});
     }
     {
         const std::scoped_lock lock(forwarder_mutex_);
@@ -434,6 +444,35 @@ void InputBridge::end_capture(const win::CaptureEnd& end) {
     capturing_ = false;
     caps_reported_ = end.caps_lock;
     caps_settled_ = Clock::now() + kCapsSettleTime;
+    if (stop_sent) {
+        request_cursor_reload();
+    }
+}
+
+void InputBridge::request_cursor_reload() {
+    {
+        const std::scoped_lock lock(mutex_);
+        if (!cursor_reload_.request()) {
+            return;
+        }
+    }
+    // The pipe serves requests in order, so this reply follows the SYSTEM helper's restore.
+    if (!client_->send(protocol::QueryStats{})) {
+        const std::scoped_lock lock(mutex_);
+        cursor_reload_.send_failed();
+    }
+}
+
+void InputBridge::reload_cursor_scheme() {
+    bool reload = false;
+    {
+        const std::scoped_lock lock(mutex_);
+        reload = cursor_reload_.take();
+    }
+    if (reload && !closed_ && SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0) == FALSE &&
+        listener_.log) {
+        listener_.log("Could not reload the user's cursor scheme after capture");
+    }
 }
 
 void InputBridge::tick() {
@@ -524,6 +563,12 @@ void InputBridge::report_caps_lock() {
 // --- The pipe's reader thread --------------------------------------------------------------------
 
 void InputBridge::received(const protocol::Report& report) {
+    if (std::holds_alternative<protocol::Stats>(report)) {
+        const std::scoped_lock lock(mutex_);
+        cursor_reload_.acknowledge();
+        wake_.notify_one();
+        return;
+    }
     if (std::holds_alternative<protocol::LocalInput>(report)) {
         local_input();
         return;

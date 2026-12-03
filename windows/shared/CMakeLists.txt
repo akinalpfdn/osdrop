@@ -36,6 +36,7 @@ if(OSDROP_CORE_BUILD_TESTS)
         tests/clipboard_sync_test.cpp
         tests/clipboard_text_test.cpp
         tests/corners_test.cpp
+        tests/cursor_reload_test.cpp
         tests/drag_files_test.cpp
         tests/forwarder_test.cpp
         tests/group_engine_test.cpp
