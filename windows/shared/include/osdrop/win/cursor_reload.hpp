@@ -1,5 +1,12 @@
 #pragma once
 
+// When the user's cursor scheme is reloaded after a capture ends (issue #42). OsdropInput, which
+// runs as SYSTEM, puts back copies of the cursors it hid; copying fades a scaled accessibility
+// cursor a little more on every return, and only the desktop user's process can reload the real
+// scheme. The bridge asks OsdropInput for an ordered reply after StopCapture and reloads once it
+// arrives, without waiting on the input path. Portable and unit tested.
+
+#include <cstdint>
 #include <utility>
 
 namespace osdrop::win {
@@ -40,7 +47,8 @@ public:
     }
 
 private:
-    enum class State { Idle, Awaiting, Stale, Ready, Disabled };
+    enum class State : std::uint8_t { Idle, Awaiting, Stale, Ready, Disabled };
     State state_ = State::Idle;
 };
+
 } // namespace osdrop::win

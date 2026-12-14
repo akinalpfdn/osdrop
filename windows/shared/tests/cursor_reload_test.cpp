@@ -1,4 +1,8 @@
+// When the cursor scheme is reloaded after a capture (issue #42): only after OsdropInput's ordered
+// reply, never for a reply that belongs to an older capture, and not again on a pipe whose write
+// failed.
 #include <osdrop/win/cursor_reload.hpp>
+
 #include <gtest/gtest.h>
 
 namespace {
