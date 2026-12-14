@@ -156,7 +156,7 @@ class InboxTest {
     @Test
     fun `should give incoming and outgoing sends with the same number different list keys`() {
         val incoming = IncomingFiles(laptop, 1, "Laptop", listOf("a.jpg"), 0, 5)
-        val outgoing = OutgoingSend(1, "Laptop", 1)
+        val outgoing = OutgoingSend(key = 1, id = 1, to = "Laptop", count = 1)
         assertTrue(incoming.listKey != outgoing.listKey)
     }
 
