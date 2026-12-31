@@ -43,6 +43,8 @@ claude-ground rules live in `~/.claude/rules/` and load automatically — no imp
 - Public repository `akinalpfdn/osdrop`. Each piece of work is on its own branch from `dev`
   (`git checkout -b <branch> --no-track origin/dev`) and reaches `dev` through a pull request,
   without CI; nothing is committed straight to `dev` (user decision, corrected 2026-11-23).
+  A piece of work is a whole feature: its phases and the small fixes found on the way are commits on
+  one branch and reach `dev` as one PR, opened when the user asks (user decision 2026-12-31).
   `dev` reaches `main` through a PR when a release is prepared; CI runs there and on `main`.
 - Work is tracked only in `.claude/phases/` and `DECISIONS.md`, not in Lore.
 - Identifier prefix: `com.akinalpfdn.osdrop`. Bonjour service type `_osdrop._tcp`.
@@ -65,7 +67,10 @@ claude-ground rules live in `~/.claude/rules/` and load automatically — no imp
 ## Context
 - Developer hardware: MacBook Air M3 (macOS 27) with an external monitor, a second Mac, a Windows PC
   with two monitors and a second Windows computer; tests run wired and over Wi-Fi.
-- Windows code is checked on the Mac with zig's mingw-w64 headers, then built and tested on the PC
-  by hand; CI's `windows` job checks it again on the PR into `main`.
+- Windows work is done on the PC, with MSVC and the real system (user decision 2026-12-31); Mac work
+  on the Mac. Both sides use the same branch, one at a time: pull before starting, push when done.
+  Windows code that has to change on the Mac is checked there with zig's mingw-w64 headers, which
+  miss what MSVC and the Windows headers refuse. CI's `windows` job checks it again on the PR into
+  `main`.
 - Claude builds and relaunches the Mac app itself; signing uses the maintainer's Developer ID so TCC
   grants (Accessibility) survive rebuilds.
