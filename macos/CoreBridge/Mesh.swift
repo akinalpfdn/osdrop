@@ -649,8 +649,15 @@ private final class MeshCallbackBox: Sendable {
             MeshCallbackBox.from(context)?.continuation.yield(
                 .sendArrived(deviceID(device), sendID: sendID, items: arriving))
         }
-        callbacks.window_returned = { context, id, reason in
-            MeshCallbackBox.from(context)?.windows.yield(.returned(id, WindowReturnReason(reason)))
+        callbacks.window_returned = { context, id, reason, grab in
+            MeshCallbackBox.from(context)?.windows.yield(.returned(id, WindowReturnReason(reason, grab: grab)))
+        }
+        callbacks.window_taken = { context, _, _, target in
+            guard let target else { return }
+            MeshCallbackBox.from(context)?.windows.yield(.taken(by: deviceID(target)))
+        }
+        callbacks.window_held = { context, held in
+            MeshCallbackBox.from(context)?.windows.yield(.held(held == 1))
         }
         callbacks.window_keyframe_needed = { context, id in
             MeshCallbackBox.from(context)?.windows.yield(.keyframeNeeded(id))

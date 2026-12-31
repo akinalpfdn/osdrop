@@ -1,5 +1,5 @@
 # Phase 027 (WINDOW-02) — Windows dragged across the edge
-Status: PENDING
+Status: ACTIVE
 
 DEVPLAN reference: Phase 25. Depends on: Phase 24
 
@@ -21,3 +21,13 @@ A window dragged by its title bar through a crossing edge continues on the PC, a
 
 ## Decisions Made This Phase
 (append as you go; full entries go to DECISIONS.md)
+- 2026-12-31: started before Phase 026's remaining checks, at the user's wish; resizing from the PC was taken into
+  Phase 026 and is tried together with this phase.
+- 2026-12-31: written on both sides (DECISIONS.md, "A window dragged across an edge is handed over"). Checked with
+  the simulated network, Mac unit tests and the engine's mingw-w64 build. Not yet run: the MSVC build and the first
+  try between the two computers.
+- 2026-12-31, measured (`WindowDragHardwareTests`): the watcher knows a window moved to the edge and its place before
+  the move; it is let go 60 points inside the edge at its own size while this Mac's input is captured, no button stays
+  down and the capture goes on. All 12 open windows of other apps were found through Accessibility; listing them takes
+  1 to 14 ms. A window let go right at the edge was not tiled either, so moving away first is only a precaution.
+- Left in this phase: a window whose app resizes itself while shared does not resize its display.

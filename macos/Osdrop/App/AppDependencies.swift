@@ -71,7 +71,10 @@ extension WindowServices {
                 WindowInput(
                     injector: CGEventInjector(), capsLock: HIDCapsLock(), localInput: GlobalInputWatcher(),
                     cursorLocation: { CGEventInjector.currentCursorLocation() })
-            }, makeCursorKinds: { SystemCursorKinds() })
+            }, makeCursorKinds: { SystemCursorKinds() },
+            drags: WindowDragServices(
+                makeWatcher: { WindowServerDragWatcher() },
+                cursorLocation: { CGEventInjector.currentCursorLocation() }))
     }
 }
 

@@ -224,6 +224,18 @@ Check validate(const DragResult& m) {
     return range(m.drag_id != 0 && enum_in(m.outcome, 1, 3));
 }
 
+Check validate(const WindowDragOffer& m) {
+    return range(m.probe_id != 0 && m.drag_id != 0 && !is_zero(m.owner));
+}
+
+Check validate(const WindowDragTaken& m) {
+    return range(m.drag_id != 0 && !is_zero(m.target));
+}
+
+Check validate(const WindowDragHeld& m) {
+    return range(m.control_id != 0);
+}
+
 Check validate(const SendOffer& m) {
     if (m.send_id == 0) {
         return fail(Error::ValueOutOfRange);
@@ -260,7 +272,7 @@ Check validate(const WindowLook& m) {
 }
 
 Check validate(const WindowOpen& m) {
-    if (m.window_id == 0) {
+    if (m.window_id == 0 || m.grab.value_or(0) > kMaxWindowGrab) {
         return fail(Error::ValueOutOfRange);
     }
     if (const Check look = validate(m.look); !look) {
@@ -278,7 +290,8 @@ Check validate(const WindowClose& m) {
 }
 
 Check validate(const WindowReturn& m) {
-    return range(m.window_id != 0 && enum_in(m.reason, 1, 4));
+    const std::uint16_t most = m.reason == WindowReturnReason::Dragged ? kMaxWindowGrab : 0;
+    return range(m.window_id != 0 && enum_in(m.reason, 1, 5) && m.grab <= most);
 }
 
 Check validate(const KeyframeRequest& m) {
@@ -637,6 +650,23 @@ Decoded read_drag_result(BodyReader& b) {
     return finish(b, m);
 }
 
+Decoded read_window_drag_offer(BodyReader& b) {
+    WindowDragOffer m;
+    Reader& r = b.raw();
+    if (!r.u32(m.probe_id) || !r.u32(m.drag_id) || !read_array(r, m.owner) || !r.u32(m.window_id)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_window_drag_taken(BodyReader& b) {
+    WindowDragTaken m;
+    if (!b.raw().u32(m.drag_id) || !read_array(b.raw(), m.target)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
 Decoded read_clipboard_announce(BodyReader& b) {
     ClipboardAnnounce m;
     Reader& r = b.raw();
@@ -664,8 +694,18 @@ bool read_look(BodyReader& b, WindowLook& look) {
 
 Decoded read_window_open(BodyReader& b) {
     WindowOpen m;
-    if (!b.raw().u32(m.window_id) || !read_look(b, m.look) || !read_string(b.raw(), m.app_name)) {
+    Reader& r = b.raw();
+    std::uint8_t dragged = 0;
+    std::uint16_t grab = 0;
+    if (!r.u32(m.window_id) || !r.u8(dragged) || !b.reserved(1) || !r.u16(grab) ||
+        !read_look(b, m.look) || !read_string(r, m.app_name)) {
         return decode_failure(Error::Truncated);
+    }
+    if (dragged > 1 || (dragged == 0 && grab != 0)) {
+        return decode_failure(Error::ValueOutOfRange);
+    }
+    if (dragged == 1) {
+        m.grab = grab;
     }
     return finish(b, std::move(m));
 }
@@ -678,11 +718,18 @@ Decoded read_window_update(BodyReader& b) {
     return finish(b, std::move(m));
 }
 
-/// WindowClose and WindowReturn.
-template <typename Ending>
-Decoded read_window_ending(BodyReader& b) {
-    Ending m;
+Decoded read_window_close(BodyReader& b) {
+    WindowClose m;
     if (!b.raw().u32(m.window_id) || !b.enumeration(m.reason)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_window_return(BodyReader& b) {
+    WindowReturn m;
+    if (!b.raw().u32(m.window_id) || !b.enumeration(m.reason) || !b.reserved(1) ||
+        !b.raw().u16(m.grab)) {
         return decode_failure(Error::Truncated);
     }
     return finish(b, m);
@@ -829,6 +876,12 @@ Decoded read_body(std::uint8_t type, BodyReader& b) {
         return read_drag_offer(b);
     case ControlType::DragResult:
         return read_drag_result(b);
+    case ControlType::WindowDragOffer:
+        return read_window_drag_offer(b);
+    case ControlType::WindowDragTaken:
+        return read_window_drag_taken(b);
+    case ControlType::WindowDragHeld:
+        return read_control_only<WindowDragHeld>(b);
     case ControlType::ClipboardAnnounce:
         return read_clipboard_announce(b);
     case ControlType::SendOffer:
@@ -840,9 +893,9 @@ Decoded read_body(std::uint8_t type, BodyReader& b) {
     case ControlType::WindowUpdate:
         return read_window_update(b);
     case ControlType::WindowClose:
-        return read_window_ending<WindowClose>(b);
+        return read_window_close(b);
     case ControlType::WindowReturn:
-        return read_window_ending<WindowReturn>(b);
+        return read_window_return(b);
     case ControlType::KeyframeRequest:
         return read_keyframe_request(b);
     case ControlType::VideoNack:
@@ -1043,6 +1096,17 @@ void write_body(Writer& w, const ControlMessage& message) {
                        w.u32(m.drag_id);
                        write_enum(w, m.outcome);
                    },
+                   [&](const WindowDragOffer& m) {
+                       w.u32(m.probe_id);
+                       w.u32(m.drag_id);
+                       w.bytes(m.owner);
+                       w.u32(m.window_id);
+                   },
+                   [&](const WindowDragTaken& m) {
+                       w.u32(m.drag_id);
+                       w.bytes(m.target);
+                   },
+                   [&](const WindowDragHeld& m) { w.u32(m.control_id); },
                    [&](const SendOffer& m) {
                        w.u64(m.send_id);
                        w.u16(static_cast<std::uint16_t>(m.items.size()));
@@ -1055,6 +1119,9 @@ void write_body(Writer& w, const ControlMessage& message) {
                    },
                    [&](const WindowOpen& m) {
                        w.u32(m.window_id);
+                       w.u8(m.grab ? 1 : 0);
+                       write_reserved(w, 1);
+                       w.u16(m.grab.value_or(0));
                        write_look(w, m.look);
                        write_string(w, m.app_name);
                    },
@@ -1069,6 +1136,8 @@ void write_body(Writer& w, const ControlMessage& message) {
                    [&](const WindowReturn& m) {
                        w.u32(m.window_id);
                        write_enum(w, m.reason);
+                       write_reserved(w, 1);
+                       w.u16(m.grab);
                    },
                    [&](const KeyframeRequest& m) { w.u32(m.window_id); },
                    [&](const VideoNack& m) {

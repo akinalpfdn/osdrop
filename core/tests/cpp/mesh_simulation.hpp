@@ -195,14 +195,18 @@ public:
     std::vector<std::pair<window::ShownWindowId, std::optional<protocol::WindowCloseReason>>>
         closed;
     std::vector<std::pair<std::uint32_t, std::optional<protocol::WindowReturnReason>>> returned;
+    std::uint16_t returned_grab = 0;          ///< of the last one
+    std::optional<std::uint16_t> opened_grab; ///< likewise
     std::vector<std::uint32_t> keyframes_needed;
     std::vector<control::Injection> inputs;
     std::vector<std::pair<bool, bool>> presences; ///< hovered, keyboard
     std::vector<protocol::CursorKind> cursors;
 
     void on_window_returned(std::uint32_t window_id,
-                            std::optional<protocol::WindowReturnReason> reason) override {
+                            std::optional<protocol::WindowReturnReason> reason,
+                            std::uint16_t grab) override {
         returned.emplace_back(window_id, reason);
+        returned_grab = grab;
     }
     void on_keyframe_needed(std::uint32_t window_id) override {
         keyframes_needed.push_back(window_id);
@@ -223,7 +227,8 @@ public:
         cursors.push_back(kind);
     }
     void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
-                          const std::string& app_name) override {
+                          const std::string& app_name, std::optional<std::uint16_t> grab) override {
+        opened_grab = grab;
         shown[id] = {.look = look, .app_name = app_name, .frames = {}};
     }
     void on_window_updated(const window::ShownWindowId& id,
@@ -351,6 +356,12 @@ public:
         drag_ends.emplace_back(drag_id, outcome);
     }
     void on_drag_wanted() override { ++wanted; }
+    std::vector<std::pair<control::DraggedWindow, DeviceId>> windows_taken;
+    std::vector<bool> windows_held;
+    void on_window_taken(const control::DraggedWindow& window, const DeviceId& target) override {
+        windows_taken.emplace_back(window, target);
+    }
+    void on_window_held(bool held) override { windows_held.push_back(held); }
 };
 
 class RecordingLayoutObserver final : public layout::LayoutObserver {

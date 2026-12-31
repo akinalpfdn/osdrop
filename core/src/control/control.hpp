@@ -17,6 +17,10 @@
 // started on offers its items to the transfers, the controller carries the drag across edges, and
 // the computer it is dropped on fetches the items from there.
 //
+// Windows dragged by their title bar cross the same way (docs/PROTOCOL.md, "Window drags"), but do
+// not travel as a drag: each crossing ends the move on one side, and the window, which the shared
+// windows send, takes the button up again on the other.
+//
 // The layer sits after the clipboard in the mesh's observer chain: it keeps input and drag
 // messages and motion datagrams to itself and passes everything else on to `next`. It also stands
 // between the layout and its observer, to follow the arrangement, and between the transfers and
@@ -131,6 +135,13 @@ struct DragArrival {
     bool operator==(const DragArrival&) const = default;
 };
 
+/// A window whose title bar the held left button moves (docs/PROTOCOL.md, "Window drags").
+struct DraggedWindow {
+    DeviceId owner{};            ///< the computer its app runs on
+    std::uint32_t window_id = 0; ///< the owner's ID of a shared window; 0: it is on its owner
+    bool operator==(const DraggedWindow&) const = default;
+};
+
 /// Motion latency on this computer while it is controlled, from the controller's capture to the
 /// arrival here, through the session clock offset.
 struct LatencyStats {
@@ -169,6 +180,12 @@ public:
     /// files at the edge (ending the drag there) and report them with drag_started(), or an
     /// empty list when they do not come.
     virtual void on_drag_wanted() = 0;
+    /// Where a window is moved: the cursor carried it to `target`. End its move here, releasing
+    /// the left button, and send it there: share a window of this computer, give a shown one back.
+    virtual void on_window_taken(const DraggedWindow& window, const DeviceId& target) = 0;
+    /// Where a window goes: the button that holds it came with the cursor (true), and let it go or
+    /// left again (false). The window itself follows from its other computer, maybe after that.
+    virtual void on_window_held(bool held) = 0;
 };
 
 /// How modifiers travel between a Mac and a PC; between computers of one platform they never
@@ -253,6 +270,14 @@ public:
     /// Source: this computer's drag ended, however it ended. A drag waiting at the edge for its
     /// outcome goes on: the platform may not see its button held.
     void drag_stopped();
+    /// The held left button moves this window, of this computer or shown on it. Reported once per
+    /// move; a move that ended is reported with window_drag_stopped().
+    void window_drag_started(const DraggedWindow& window);
+    void window_drag_stopped();
+    /// A window that came with the cursor is in place, its title bar under `at`. If its button is
+    /// still held, the left button goes down there: injected while another computer controls this
+    /// one; otherwise the result is true and the platform presses it for the hand that holds it.
+    [[nodiscard]] bool window_placed(Point at);
     /// Target: the drag started for an arrival ended.
     void drop_finished(std::uint32_t drag_id, protocol::DragOutcome outcome);
 
@@ -306,8 +331,9 @@ private:
     struct Peer {
         bool responsive = true;
         bool accepts_control = false;
-        bool drag_source = false; ///< offers its drags
-        bool drag_target = false; ///< takes drags from this computer
+        bool drag_source = false;   ///< offers its drags
+        bool drag_target = false;   ///< takes drags from this computer
+        bool shows_windows = false; ///< takes this computer's windows
         protocol::Platform platform = protocol::Platform::MacOS;
     };
     /// The computer this one's input goes to.
@@ -358,6 +384,24 @@ private:
         std::uint32_t drag_id = 0;
     };
 
+    /// A window moved on this computer.
+    struct MovedWindow {
+        std::uint32_t drag_id = 0;
+        DraggedWindow window;
+    };
+    /// The moved window the held left button may carry across, while this computer is the
+    /// controller. Each crossing hands it over; what moves on the other side is a new drag.
+    struct CarriedWindow {
+        std::uint32_t drag_id = 0;
+        DraggedWindow window;
+        DeviceId from{}; ///< the computer it is on
+    };
+    /// The button of `controller` that brought a window here.
+    struct HeldWindow {
+        DeviceId controller{}; ///< this computer when it is the controller, home again
+        bool pressed = false;
+    };
+
     // Controller.
     void moved(const PointerMoved& moved, TimePoint captured);
     void cross(const DeviceId& device, Point position);
@@ -380,12 +424,28 @@ private:
     /// A push against `walled` with a button held: asks the computer under the cursor for its
     /// drag.
     void probe(const DeviceId& walled, Point position, TimePoint now);
+    /// Whether a drag on `under` is worth asking for when the cursor is held back at `walled`.
+    [[nodiscard]] bool may_take_drag(const DeviceId& walled, const DeviceId& under) const;
     void receive_offer(const DeviceId& device, const protocol::DragOffer& offer);
     /// Starts or stops carrying a drag; the edges it may cross change with it.
     void carry(std::optional<Carried> carried);
     /// The cursor came home with the drag it carries.
     void carry_home(protocol::DragOffer offer, Point cursor, CaptureEnd reason);
     [[nodiscard]] bool only_left_held() const;
+
+    // Windows dragged across (control_window_drag.cpp).
+    void receive_window_offer(const DeviceId& device, const protocol::WindowDragOffer& offer);
+    void receive_window_taken(const DeviceId& device, const protocol::WindowDragTaken& taken);
+    void carry_window(std::optional<CarriedWindow> carried);
+    /// Whether `window`, now on `from`, can go to `device`: to a computer that shows its owner's
+    /// windows, or back to its owner.
+    [[nodiscard]] bool window_can_go(const DraggedWindow& window, const DeviceId& from,
+                                     const DeviceId& device) const;
+    /// Tells the computer the carried window is on to send it to `target`.
+    void hand_over_window(const DeviceId& target);
+    void take_window(const DeviceId& target);
+    void hold_window(const DeviceId& controller);
+    void let_window_go();
 
     // Drags, as the source.
     void receive_probe(const DeviceId& device, const protocol::DragProbe& probe);
@@ -469,6 +529,10 @@ private:
     /// A forwarded offer waiting for its Enter, with the controller that sent it.
     std::optional<std::pair<DeviceId, protocol::DragOffer>> forwarded_;
     std::optional<Incoming> incoming_;
+
+    std::optional<MovedWindow> moved_window_;
+    std::optional<CarriedWindow> carried_window_;
+    std::optional<HeldWindow> held_window_;
 };
 
 } // namespace osdrop::control

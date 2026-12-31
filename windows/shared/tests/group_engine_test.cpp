@@ -535,9 +535,13 @@ public:
     std::atomic<std::uint32_t> last_id{0};
 
     void opened(const osdrop::win::ShownWindow& window, const osdrop::win::ShownLook& look,
-                const std::string& app_name) override {
+                const std::string& app_name, std::optional<std::uint16_t> grab) override {
         last_id = window.id;
-        notes.add("opened " + app_name + ": " + text_of(look));
+        notes.add("opened " + app_name + ": " + text_of(look) +
+                  (grab ? " held at " + std::to_string(*grab) : ""));
+    }
+    void taken(const osdrop::win::ShownWindow& window) override {
+        notes.add("taken " + std::to_string(window.id));
     }
     void updated(const osdrop::win::ShownWindow& /*window*/,
                  const osdrop::win::ShownLook& look) override {
@@ -584,8 +588,10 @@ public:
                                         ? "connected, shows windows"
                                         : "connected");
         };
-        callbacks.window_returned = [](void* context, std::uint32_t, std::uint8_t reason) {
-            self(context).notes.add("returned " + std::to_string(reason));
+        callbacks.window_returned = [](void* context, std::uint32_t, std::uint8_t reason,
+                                       std::uint16_t grab) {
+            self(context).notes.add("returned " + std::to_string(reason) + " held at " +
+                                    std::to_string(grab));
         };
         callbacks.window_keyframe_needed = [](void* context, std::uint32_t) {
             self(context).notes.add("keyframe needed");
@@ -643,12 +649,13 @@ TEST(GroupEngine, ShowsAWindowOfAnotherComputerAndSendsItsInputBack) {
     osdrop_window_look look{
         .pixel_width = 1800, .pixel_height = 1200, .scale_percent = 200, .title = "notes.txt"};
     std::uint32_t id = 0;
+    const std::uint16_t grab = 300;
     const auto device = pc.engine->info().device_id;
     ASSERT_TRUE(wait_until([&] {
-        return osdrop_mesh_share_window(mac.mesh(), device.data(), &look, "TextEdit", &id) ==
+        return osdrop_mesh_share_window(mac.mesh(), device.data(), &look, "TextEdit", &grab, &id) ==
                OSDROP_OK;
     }));
-    EXPECT_TRUE(presenter.notes.has("opened TextEdit: notes.txt 1800x1200 200%"));
+    EXPECT_TRUE(presenter.notes.has("opened TextEdit: notes.txt 1800x1200 200% held at 300"));
     look.title = "";
     look.pixel_width = 1000;
     EXPECT_EQ(osdrop_mesh_update_window(mac.mesh(), id, &look), OSDROP_OK);
@@ -680,8 +687,12 @@ TEST(GroupEngine, ShowsAWindowOfAnotherComputerAndSendsItsInputBack) {
     EXPECT_TRUE(mac.notes.has("resize 960x1009"));
     pc.engine->request_window_keyframe(window);
     EXPECT_TRUE(mac.notes.has("keyframe needed"));
-    pc.engine->return_window(window, OSDROP_WINDOW_CLOSED_BY_USER);
-    EXPECT_TRUE(mac.notes.has("returned " + std::to_string(OSDROP_WINDOW_CLOSED_BY_USER)));
+    pc.engine->window_drag_started(window);
+    pc.engine->window_drag_stopped();
+    EXPECT_FALSE(pc.engine->window_placed(0, 0)) << "no cursor brought it here";
+    pc.engine->return_window(window, OSDROP_WINDOW_DRAGGED, 450);
+    EXPECT_TRUE(
+        mac.notes.has("returned " + std::to_string(OSDROP_WINDOW_DRAGGED) + " held at 450"));
 }
 
 osdrop_monitor one_monitor(std::uint8_t key) {

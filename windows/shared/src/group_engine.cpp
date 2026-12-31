@@ -448,8 +448,14 @@ void GroupEngine::window_callbacks(osdrop_mesh_callbacks& result) const {
         return;
     }
     result.window_opened = [](void* context, const std::uint8_t* device, std::uint32_t id,
-                              const osdrop_window_look* look, const char* app_name) {
-        presenter(context).opened(window_of(device, id), look_of(*look), app_name);
+                              const osdrop_window_look* look, const char* app_name,
+                              std::uint8_t dragged, std::uint16_t grab) {
+        presenter(context).opened(window_of(device, id), look_of(*look), app_name,
+                                  dragged == 1 ? std::optional(grab) : std::nullopt);
+    };
+    result.window_taken = [](void* context, const std::uint8_t* owner, std::uint32_t id,
+                             const std::uint8_t* /*target: always the owner*/) {
+        presenter(context).taken(window_of(owner, id));
     };
     result.window_updated = [](void* context, const std::uint8_t* device, std::uint32_t id,
                                const osdrop_window_look* look) {
@@ -472,8 +478,23 @@ void GroupEngine::window_callbacks(osdrop_mesh_callbacks& result) const {
 
 // Each fails only for a window that went away meanwhile.
 
-void GroupEngine::return_window(const ShownWindow& window, osdrop_window_return_reason reason) {
-    static_cast<void>(osdrop_mesh_return_window(mesh_, window.owner.data(), window.id, reason));
+void GroupEngine::return_window(const ShownWindow& window, osdrop_window_return_reason reason,
+                                std::uint16_t grab) {
+    static_cast<void>(
+        osdrop_mesh_return_window(mesh_, window.owner.data(), window.id, reason, grab));
+}
+
+void GroupEngine::window_drag_started(const ShownWindow& window) {
+    static_cast<void>(osdrop_mesh_window_drag_started(mesh_, window.owner.data(), window.id));
+}
+
+void GroupEngine::window_drag_stopped() {
+    static_cast<void>(osdrop_mesh_window_drag_stopped(mesh_));
+}
+
+bool GroupEngine::window_placed(std::int32_t x, std::int32_t y) {
+    std::uint8_t press = 0;
+    return osdrop_mesh_window_placed(mesh_, x, y, &press) == OSDROP_OK && press == 1;
 }
 
 void GroupEngine::request_window_keyframe(const ShownWindow& window) {

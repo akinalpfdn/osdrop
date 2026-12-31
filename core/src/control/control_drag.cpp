@@ -29,19 +29,33 @@ bool Control::only_left_held() const {
     return buttons.size() == 1 && buttons.front() == kDragButton;
 }
 
+bool Control::may_take_drag(const DeviceId& walled, const DeviceId& under) const {
+    if (walled == self_) {
+        return true;
+    }
+    // What is dragged on another computer is not known yet: a window goes back to its owner,
+    // whatever else that takes.
+    const auto peer = peers_.find(walled);
+    return peer != peers_.end() && (peer->second.drag_target || under != self_);
+}
+
 void Control::probe(const DeviceId& walled, Point position, TimePoint now) {
     const std::uint8_t required = settings_.crossing_modifiers;
     const bool missing_modifier = required != 0 && (physical_.modifiers() & required) == 0;
-    if (carried_ || locked_ || missing_modifier || !only_left_held()) {
+    if (carried_ || carried_window_ || locked_ || missing_modifier || !only_left_held()) {
         return; // a wall for another reason than the button
     }
-    if (walled != self_) {
-        const auto peer = peers_.find(walled);
-        if (peer == peers_.end() || !peer->second.drag_target) {
-            return; // it takes no drags
-        }
-    }
     const DeviceId under = engine_.device();
+    if (under == self_ && moved_window_) {
+        if (window_can_go(moved_window_->window, self_, walled)) {
+            carry_window(CarriedWindow{
+                .drag_id = moved_window_->drag_id, .window = moved_window_->window, .from = self_});
+        }
+        return;
+    }
+    if (!may_take_drag(walled, under)) {
+        return;
+    }
     if (under == self_) {
         if (!outgoing_ || outgoing_->broken || outgoing_->outcome) {
             return;
@@ -246,6 +260,13 @@ protocol::DragOffer Control::outgoing_offer(const Outgoing& outgoing,
 
 void Control::receive_probe(const DeviceId& device, const protocol::DragProbe& probe) {
     const bool prober_controls = controlled_ && controlled_->controller == device;
+    if (prober_controls && moved_window_) {
+        send(device, protocol::WindowDragOffer{.probe_id = probe.probe_id,
+                                               .drag_id = moved_window_->drag_id,
+                                               .owner = moved_window_->window.owner,
+                                               .window_id = moved_window_->window.window_id});
+        return;
+    }
     if (!prober_controls || !outgoing_ || outgoing_->broken || outgoing_->outcome) {
         send(device, protocol::DragOffer{
                          .probe_id = probe.probe_id, .drag_id = 0, .source = {}, .items = {}});

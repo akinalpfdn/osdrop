@@ -26,11 +26,15 @@ public:
     struct Listener {
         std::function<void()> closed; ///< the user closed it, from its own window procedure
         std::function<void()> failed; ///< it cannot show the picture; from the picture's thread
+        /// The left button moves it by its title bar (true) or no longer does, from its own window
+        /// procedure.
+        std::function<void(bool)> moving;
     };
 
-    /// Opens on the monitor the cursor is on, in front, without taking the keyboard.
+    /// Opens on the monitor the cursor is on, in front, without taking the keyboard: in its middle,
+    /// or with its title bar under the cursor, held at `grab` (WindowPresenter::opened).
     PictureWindow(const win::ShownWindow& window, const win::ShownLook& look, std::string app_name,
-                  win::WindowOwnerLink& link, Listener listener);
+                  std::optional<std::uint16_t> grab, win::WindowOwnerLink& link, Listener listener);
     ~PictureWindow();
     PictureWindow(const PictureWindow&) = delete;
     PictureWindow& operator=(const PictureWindow&) = delete;
@@ -42,6 +46,10 @@ public:
 
     void set_look(const win::ShownLook& look);
     void set_cursor(osdrop_cursor_kind kind);
+    /// The point its title bar was put under, for a window opened with a grab.
+    [[nodiscard]] std::optional<POINT> held_at() const { return held_at_; }
+    /// Where the button that moves the window holds it, in thousandths of its width.
+    [[nodiscard]] std::uint16_t grab() const { return grab_; }
 
 private:
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
@@ -51,7 +59,9 @@ private:
     std::optional<LRESULT> handle_mouse(UINT message, WPARAM wparam, LPARAM lparam);
     std::optional<LRESULT> handle_keyboard(UINT message, WPARAM wparam, LPARAM lparam);
 
-    [[nodiscard]] bool create(const win::ShownLook& look);
+    [[nodiscard]] bool create(const win::ShownLook& look, std::optional<std::uint16_t> grab);
+    /// The window's place while the user moves it, before it gets there.
+    void moving(const RECT& frame);
     void set_title(const std::string& title);
     void resized(win::PixelSize client);
     /// The user is done giving the window a size: its owner hears of it.
@@ -71,7 +81,10 @@ private:
     HCURSOR cursor_ = nullptr;
     HWND window_ = nullptr;
     bool tracks_leaving_ = false;
-    bool in_size_move_ = false;  ///< the user drags the window or its edge
+    bool in_size_move_ = false; ///< the user drags the window or its edge
+    bool moving_ = false;       ///< by its title bar, as reported
+    std::uint16_t grab_ = 0;
+    std::optional<POINT> held_at_;
     bool following_ = false;     ///< the size changes because the picture's did
     bool follows_later_ = false; ///< the picture's size changed while the user drags
     std::unique_ptr<video::PictureThread> picture_;

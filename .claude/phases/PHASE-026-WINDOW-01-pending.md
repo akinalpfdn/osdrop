@@ -1,5 +1,5 @@
 # Phase 026 (WINDOW-01) — A Mac window on the PC
-Status: ACTIVE
+Status: PENDING (the checks below are left; Phase 027 goes first, user decision 2026-12-31)
 
 DEVPLAN reference: Phase 24. Depends on: Phases 11, 17
 

@@ -26,6 +26,7 @@ add_executable(osdrop_core_tests
     clipboard_test.cpp
     control_test.cpp
     drag_test.cpp
+    window_drag_test.cpp
     crypto_primitives_test.cpp
     dial_test.cpp
     group_test.cpp

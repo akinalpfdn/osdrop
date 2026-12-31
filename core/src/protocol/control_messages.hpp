@@ -9,6 +9,7 @@
 #include "util/expected.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -42,6 +43,9 @@ enum class ControlType : std::uint8_t {
     DragProbe = 0x30,
     DragOffer = 0x31,
     DragResult = 0x32,
+    WindowDragOffer = 0x33,
+    WindowDragTaken = 0x34,
+    WindowDragHeld = 0x35,
     ClipboardAnnounce = 0x40,
     SendOffer = 0x50,
     SendResult = 0x51,
@@ -111,8 +115,9 @@ enum class WindowCloseReason : std::uint8_t {
 enum class WindowReturnReason : std::uint8_t {
     ClosedByUser = 1,
     NotPermitted = 2,
-    Failed = 3, ///< it cannot show the picture
-    Busy = 4,   ///< it shows as many windows as it can
+    Failed = 3,  ///< it cannot show the picture
+    Busy = 4,    ///< it shows as many windows as it can
+    Dragged = 5, ///< dragged back to its owner
 };
 /// The cursor an app shows, as a kind each computer draws with its own cursors.
 enum class CursorKind : std::uint8_t {
@@ -417,6 +422,31 @@ struct DragResult {
     bool operator==(const DragResult&) const = default;
 };
 
+/// The answer to a DragProbe where a window is being moved by its title bar (protocol minor 2).
+struct WindowDragOffer {
+    static constexpr ControlType kType = ControlType::WindowDragOffer;
+    std::uint32_t probe_id = 0;
+    std::uint32_t drag_id = 0;
+    Id owner{};                  ///< the computer the window's app runs on
+    std::uint32_t window_id = 0; ///< the owner's ID of a shared window; 0: it is on its owner
+    bool operator==(const WindowDragOffer&) const = default;
+};
+
+/// The controller carried the window of an offer away: it goes to `target`.
+struct WindowDragTaken {
+    static constexpr ControlType kType = ControlType::WindowDragTaken;
+    std::uint32_t drag_id = 0;
+    Id target{};
+    bool operator==(const WindowDragTaken&) const = default;
+};
+
+/// After an Enter: the controller's left button holds a window that is on its way there.
+struct WindowDragHeld {
+    static constexpr ControlType kType = ControlType::WindowDragHeld;
+    std::uint32_t control_id = 0;
+    bool operator==(const WindowDragHeld&) const = default;
+};
+
 /// Files sent to one member without a drag (protocol minor 1).
 struct SendOffer {
     static constexpr ControlType kType = ControlType::SendOffer;
@@ -445,6 +475,8 @@ struct WindowLook {
 struct WindowOpen {
     static constexpr ControlType kType = ControlType::WindowOpen;
     std::uint32_t window_id = 0;
+    /// Of a window dragged there: where it is held, in thousandths of its width from the left.
+    std::optional<std::uint16_t> grab;
     WindowLook look;
     std::string app_name;
     bool operator==(const WindowOpen&) const = default;
@@ -469,6 +501,7 @@ struct WindowReturn {
     static constexpr ControlType kType = ControlType::WindowReturn;
     std::uint32_t window_id = 0;
     WindowReturnReason reason = WindowReturnReason::ClosedByUser;
+    std::uint16_t grab = 0; ///< Dragged: as in WindowOpen; otherwise 0
     bool operator==(const WindowReturn&) const = default;
 };
 
@@ -575,10 +608,10 @@ using ControlMessage =
     std::variant<Hello, HandshakeMessage, PairingConfirm, Capabilities, SessionSetup, Ping, Pong,
                  Heartbeat, PeerError, Bye, RosterState, ScreenReport, LayoutState, Enter, Leave,
                  Refuse, KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll, CursorReport,
-                 LocalTakeover, DragProbe, DragOffer, DragResult, ClipboardAnnounce, SendOffer,
-                 SendResult, WindowOpen, WindowUpdate, WindowClose, WindowReturn, KeyframeRequest,
-                 VideoNack, WindowPresence, WindowKey, WindowButton, WindowScroll, WindowCursor,
-                 WindowResize>;
+                 LocalTakeover, DragProbe, DragOffer, DragResult, WindowDragOffer, WindowDragTaken,
+                 WindowDragHeld, ClipboardAnnounce, SendOffer, SendResult, WindowOpen, WindowUpdate,
+                 WindowClose, WindowReturn, KeyframeRequest, VideoNack, WindowPresence, WindowKey,
+                 WindowButton, WindowScroll, WindowCursor, WindowResize>;
 
 [[nodiscard]] ControlType type_of(const ControlMessage& message);
 

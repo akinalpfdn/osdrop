@@ -251,6 +251,7 @@ typedef enum osdrop_window_return_reason {
     OSDROP_WINDOW_NOT_PERMITTED = 2,
     OSDROP_WINDOW_RETURN_FAILED = 3, /* it cannot show the picture */
     OSDROP_WINDOW_BUSY = 4,          /* it shows as many windows as it can */
+    OSDROP_WINDOW_DRAGGED = 5,       /* its user dragged it back */
     OSDROP_WINDOW_RETURN_REASON_MAX_ENUM = 0x7FFFFFFF
 } osdrop_window_return_reason;
 
@@ -590,9 +591,10 @@ typedef struct osdrop_mesh_callbacks {
      * window_frame callbacks; one that shares windows sets the first two.
      *
      * A window this computer shares came back: bring it to this computer's own screen. `reason`
-     * is an osdrop_window_return_reason, or 0 when the other computer went away.
+     * is an osdrop_window_return_reason, or 0 when the other computer went away. `grab` is where
+     * the user holds a DRAGGED window, in thousandths of its width from the left, otherwise 0.
      */
-    void (*window_returned)(void* context, uint32_t window_id, uint8_t reason);
+    void (*window_returned)(void* context, uint32_t window_id, uint8_t reason, uint16_t grab);
     /* Encode the shared window's current picture as a keyframe, also when it did not change. */
     void (*window_keyframe_needed)(void* context, uint32_t window_id);
     /*
@@ -610,9 +612,12 @@ typedef struct osdrop_mesh_callbacks {
      */
     void (*window_resize)(void* context, uint32_t window_id, uint16_t width, uint16_t height);
     /* The member `device_id` shows a window on this computer. `look` and `app_name` (UTF-8) are
-     * valid during the call only. IDs are the member's own: two members may use the same one. */
+     * valid during the call only. IDs are the member's own: two members may use the same one.
+     * `dragged` (0 or 1): it was dragged here and goes under the cursor, held at `grab` thousandths
+     * of its width from the left; call osdrop_mesh_window_placed once it is there. */
     void (*window_opened)(void* context, const uint8_t* device_id, uint32_t window_id,
-                          const osdrop_window_look* look, const char* app_name);
+                          const osdrop_window_look* look, const char* app_name, uint8_t dragged,
+                          uint16_t grab);
     void (*window_updated)(void* context, const uint8_t* device_id, uint32_t window_id,
                            const osdrop_window_look* look);
     /* `reason` is an osdrop_window_close_reason, or 0 when the member went away or its permission
@@ -625,6 +630,17 @@ typedef struct osdrop_mesh_callbacks {
     /* The window's next frame, in order; its data is valid during the call only. */
     void (*window_frame)(void* context, const uint8_t* device_id, uint32_t window_id,
                          const osdrop_video_frame* frame);
+    /*
+     * The cursor carried the window that osdrop_mesh_window_drag_started reported to the member
+     * `target_id`. End its move here, which includes releasing the left button, and send it there:
+     * share it when it is this computer's own (`owner_id` this computer, `window_id` 0), otherwise
+     * return it with OSDROP_WINDOW_DRAGGED.
+     */
+    void (*window_taken)(void* context, const uint8_t* owner_id, uint32_t window_id,
+                         const uint8_t* target_id);
+    /* 1: the cursor came here with a window that is on its way, its left button still down. 0: the
+     * button went up or the cursor left; the window may come only after that. */
+    void (*window_held)(void* context, uint8_t held);
 } osdrop_mesh_callbacks;
 
 typedef struct osdrop_mesh_config {
@@ -884,6 +900,21 @@ osdrop_result osdrop_mesh_drag_started(osdrop_mesh* mesh, const osdrop_dragged_i
 osdrop_result osdrop_mesh_drag_promised(osdrop_mesh* mesh);
 /* This computer's drag ended, however it ended. */
 osdrop_result osdrop_mesh_drag_stopped(osdrop_mesh* mesh);
+/*
+ * The held left button moves a window by its title bar: it goes wherever the cursor carries it
+ * (docs/PROTOCOL.md, "Window drags"; window_taken). `owner_id` NULL: a window of this computer that
+ * is not shared; otherwise the shown window `window_id` of that member.
+ */
+osdrop_result osdrop_mesh_window_drag_started(osdrop_mesh* mesh, const uint8_t* owner_id,
+                                              uint32_t window_id);
+osdrop_result osdrop_mesh_window_drag_stopped(osdrop_mesh* mesh);
+/*
+ * A window that was dragged here is in place, its title bar under `x`, `y`. If it is still held,
+ * the left button goes down there: through `inject` while another computer controls this one;
+ * otherwise `*out_press` is 1, and the caller presses it for the hand that holds it.
+ */
+osdrop_result osdrop_mesh_window_placed(osdrop_mesh* mesh, int32_t x, int32_t y,
+                                        uint8_t* out_press);
 /* The drag started for drag_arrived ended. */
 osdrop_result osdrop_mesh_drop_finished(osdrop_mesh* mesh, uint32_t drag_id,
                                         osdrop_drag_outcome outcome);
@@ -906,12 +937,14 @@ osdrop_result osdrop_mesh_answer_send(osdrop_mesh* mesh, const uint8_t* device_i
  * connected member `device_id`: INVALID_STATE when it is not connected, UNSUPPORTED_VERSION when
  * its Osdrop is too old, NOT_PERMITTED when it does not take this computer's windows, PEER_BUSY
  * when this computer shares as many as it can. Titles longer than 255 bytes are INVALID_STRING.
+ * `grab`: where the user holds a window dragged there, in thousandths of its width (at most 1000)
+ * from the left; NULL for a window that was not dragged.
  * The other three return NOT_FOUND for a window that is not shared (any more), except that
  * osdrop_mesh_send_window_frame copies the frame, returns at once and drops it then.
  */
 osdrop_result osdrop_mesh_share_window(osdrop_mesh* mesh, const uint8_t* device_id,
                                        const osdrop_window_look* look, const char* app_name,
-                                       uint32_t* out_window_id);
+                                       const uint16_t* grab, uint32_t* out_window_id);
 osdrop_result osdrop_mesh_update_window(osdrop_mesh* mesh, uint32_t window_id,
                                         const osdrop_window_look* look);
 osdrop_result osdrop_mesh_send_window_frame(osdrop_mesh* mesh, uint32_t window_id,
@@ -938,9 +971,11 @@ osdrop_result osdrop_mesh_window_input(osdrop_mesh* mesh, const uint8_t* device_
 osdrop_result osdrop_mesh_resize_window(osdrop_mesh* mesh, const uint8_t* device_id,
                                         uint32_t window_id, uint16_t width, uint16_t height);
 /* On the computer that shows the window: give it back, or ask for a keyframe after the decoder
- * failed. NOT_FOUND for a window that is not shown (any more). */
+ * failed. NOT_FOUND for a window that is not shown (any more). `grab`: for DRAGGED, as in
+ * osdrop_mesh_share_window; otherwise 0. */
 osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,
-                                        uint32_t window_id, osdrop_window_return_reason reason);
+                                        uint32_t window_id, osdrop_window_return_reason reason,
+                                        uint16_t grab);
 osdrop_result osdrop_mesh_request_window_keyframe(osdrop_mesh* mesh, const uint8_t* device_id,
                                                   uint32_t window_id);
 

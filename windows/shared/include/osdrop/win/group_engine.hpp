@@ -308,7 +308,11 @@ public:
             const std::weak_ptr<drag::TransferSink>& sink) override;
     void cancel(std::uint64_t transfer_id) override;
     // WindowOwnerLink: other computers' windows shown here.
-    void return_window(const ShownWindow& window, osdrop_window_return_reason reason) override;
+    void return_window(const ShownWindow& window, osdrop_window_return_reason reason,
+                       std::uint16_t grab) override;
+    void window_drag_started(const ShownWindow& window) override;
+    void window_drag_stopped() override;
+    [[nodiscard]] bool window_placed(std::int32_t x, std::int32_t y) override;
     void request_window_keyframe(const ShownWindow& window) override;
     void set_window_presence(const ShownWindow& window,
                              const osdrop_window_presence& presence) override;

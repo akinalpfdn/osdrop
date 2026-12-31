@@ -248,8 +248,13 @@ def look(width: int = 2940, height: int = 1912, scale: int = 200, title: str | b
     return u16(width) + u16(height) + u16(scale) + u16(reserved) + long_string(title)
 
 
-def window_open(window_id: int = 3, app: str | bytes = "Visual Studio Code", appearance: bytes | None = None) -> bytes:
-    return control(0x60, u32(window_id) + (look() if appearance is None else appearance) + string(app))
+def window_drag_offer(probe_id: int = 5, drag_id: int = 9, owner: bytes = MAC_ID, window_id: int = 3) -> bytes:
+    return control(0x33, u32(probe_id) + u32(drag_id) + owner + u32(window_id))
+
+
+def window_open(window_id: int = 3, app: str | bytes = "Visual Studio Code", appearance: bytes | None = None,
+                dragged: int = 0, grab: int = 0, reserved: int = 0) -> bytes:
+    return control(0x60, u32(window_id) + u8(dragged) + u8(reserved) + u16(grab) + (look() if appearance is None else appearance) + string(app))
 
 
 def video_nack(ranges: list[tuple[int, int]], window_id: int = 3, count: int | None = None,
@@ -394,7 +399,16 @@ def control_fixtures() -> list[Fixture]:
                 control(0x51, u64(0x0102_0304_0506_0708) + u8(1))),
         Fixture("control/send_result_declined.bin", "control", v, 0x51, "SendResult declined",
                 control(0x51, u64(1) + u8(2))),
+        Fixture("control/window_drag_offer_own.bin", "control", v, 0x33, "a window on its owner",
+                window_drag_offer(window_id=0)),
+        Fixture("control/window_drag_offer_shown.bin", "control", v, 0x33, "a shared window where it is shown",
+                window_drag_offer()),
+        Fixture("control/window_drag_taken.bin", "control", v, 0x34, "a window goes to a Mac",
+                control(0x34, u32(9) + MAC_ID)),
+        Fixture("control/window_drag_held.bin", "control", v, 0x35, "WindowDragHeld", control(0x35, u32(7))),
         Fixture("control/window_open.bin", "control", v, 0x60, "an editor window at 200%", window_open()),
+        Fixture("control/window_open_dragged.bin", "control", v, 0x60, "dragged there, held at its right end",
+                window_open(dragged=1, grab=1000)),
         Fixture("control/window_open_largest.bin", "control", v, 0x60, "largest picture, scale and title",
                 window_open(0xFFFF_FFFF, "a" * 64, look(8192, 8192, 500, "t" * 255))),
         Fixture("control/window_update.bin", "control", v, 0x61, "smallest picture, no title",
@@ -402,7 +416,9 @@ def control_fixtures() -> list[Fixture]:
         Fixture("control/window_close_app.bin", "control", v, 0x62, "WindowClose: the app closed it",
                 control(0x62, u32(3) + u8(2))),
         Fixture("control/window_return_busy.bin", "control", v, 0x63, "WindowReturn: busy",
-                control(0x63, u32(3) + u8(4))),
+                control(0x63, u32(3) + u8(4) + u8(0) + u16(0))),
+        Fixture("control/window_return_dragged.bin", "control", v, 0x63, "WindowReturn: dragged back",
+                control(0x63, u32(3) + u8(5) + u8(0) + u16(250))),
         Fixture("control/keyframe_request.bin", "control", v, 0x64, "KeyframeRequest", control(0x64, u32(3))),
         Fixture("control/video_nack.bin", "control", v, 0x65, "two gaps", video_nack([(1, 1), (5, 12)])),
         Fixture("control/video_nack_largest.bin", "control", v, 0x65, "32 ranges, one covering a whole frame",
@@ -732,8 +748,28 @@ def control_fixtures() -> list[Fixture]:
                 control(0x62, u32(0) + u8(1))),
         Fixture("malformed/window_close_reason_4.bin", "control", e, VALUE_OUT_OF_RANGE, "reason 4",
                 control(0x62, u32(3) + u8(4))),
-        Fixture("malformed/window_return_reason_5.bin", "control", e, VALUE_OUT_OF_RANGE, "reason 5",
-                control(0x63, u32(3) + u8(5))),
+        Fixture("malformed/window_return_reason_6.bin", "control", e, VALUE_OUT_OF_RANGE, "reason 6",
+                control(0x63, u32(3) + u8(6) + u8(0) + u16(0))),
+        Fixture("malformed/window_return_grab.bin", "control", e, VALUE_OUT_OF_RANGE, "a grab without a drag",
+                control(0x63, u32(3) + u8(1) + u8(0) + u16(1))),
+        Fixture("malformed/window_return_grab_1001.bin", "control", e, VALUE_OUT_OF_RANGE, "grab 1001",
+                control(0x63, u32(3) + u8(5) + u8(0) + u16(1001))),
+        Fixture("malformed/window_open_dragged_2.bin", "control", e, VALUE_OUT_OF_RANGE, "dragged is 2",
+                window_open(dragged=2)),
+        Fixture("malformed/window_open_grab.bin", "control", e, VALUE_OUT_OF_RANGE, "a grab without a drag",
+                window_open(grab=1)),
+        Fixture("malformed/window_open_grab_1001.bin", "control", e, VALUE_OUT_OF_RANGE, "grab 1001",
+                window_open(dragged=1, grab=1001)),
+        Fixture("malformed/window_drag_offer_probe_0.bin", "control", e, VALUE_OUT_OF_RANGE, "probe_id 0",
+                window_drag_offer(probe_id=0)),
+        Fixture("malformed/window_drag_offer_drag_0.bin", "control", e, VALUE_OUT_OF_RANGE, "drag_id 0",
+                window_drag_offer(drag_id=0)),
+        Fixture("malformed/window_drag_offer_no_owner.bin", "control", e, VALUE_OUT_OF_RANGE, "owner zero",
+                window_drag_offer(owner=ZERO_ID)),
+        Fixture("malformed/window_drag_taken_no_target.bin", "control", e, VALUE_OUT_OF_RANGE, "target zero",
+                control(0x34, u32(9) + ZERO_ID)),
+        Fixture("malformed/window_drag_held_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "control_id 0",
+                control(0x35, u32(0))),
         Fixture("malformed/keyframe_request_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "window_id 0",
                 control(0x64, u32(0))),
         Fixture("malformed/video_nack_no_ranges.bin", "control", e, VALUE_OUT_OF_RANGE, "no ranges", video_nack([])),

@@ -622,10 +622,11 @@ public:
 
     // --- window::SharedWindowsObserver ---
     void on_window_returned(std::uint32_t window_id,
-                            std::optional<protocol::WindowReturnReason> reason) override {
+                            std::optional<protocol::WindowReturnReason> reason,
+                            std::uint16_t grab) override {
         if (callbacks_.window_returned != nullptr) {
             callbacks_.window_returned(callbacks_.context, window_id,
-                                       reason ? static_cast<std::uint8_t>(*reason) : 0U);
+                                       reason ? static_cast<std::uint8_t>(*reason) : 0U, grab);
         }
     }
     void on_keyframe_needed(std::uint32_t window_id) override {
@@ -659,11 +660,12 @@ public:
         }
     }
     void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
-                          const std::string& app_name) override {
+                          const std::string& app_name, std::optional<std::uint16_t> grab) override {
         if (callbacks_.window_opened != nullptr) {
             const osdrop_window_look appearance = describe(look);
             callbacks_.window_opened(callbacks_.context, id.owner.data(), id.window_id, &appearance,
-                                     app_name.c_str());
+                                     app_name.c_str(), static_cast<std::uint8_t>(grab ? 1 : 0),
+                                     grab.value_or(0));
         }
     }
     void on_window_updated(const window::ShownWindowId& id,
@@ -708,6 +710,18 @@ public:
     void on_drag_wanted() override {
         if (callbacks_.drag_wanted != nullptr) {
             callbacks_.drag_wanted(callbacks_.context);
+        }
+    }
+    void on_window_taken(const control::DraggedWindow& window,
+                         const mesh::DeviceId& target) override {
+        if (callbacks_.window_taken != nullptr) {
+            callbacks_.window_taken(callbacks_.context, window.owner.data(), window.window_id,
+                                    target.data());
+        }
+    }
+    void on_window_held(bool held) override {
+        if (callbacks_.window_held != nullptr) {
+            callbacks_.window_held(callbacks_.context, held ? 1 : 0);
         }
     }
 
@@ -913,7 +927,8 @@ static_assert(
     OSDROP_WINDOW_CLOSED_BY_USER == static_cast<int>(protocol::WindowReturnReason::ClosedByUser) &&
     OSDROP_WINDOW_NOT_PERMITTED == static_cast<int>(protocol::WindowReturnReason::NotPermitted) &&
     OSDROP_WINDOW_RETURN_FAILED == static_cast<int>(protocol::WindowReturnReason::Failed) &&
-    OSDROP_WINDOW_BUSY == static_cast<int>(protocol::WindowReturnReason::Busy));
+    OSDROP_WINDOW_BUSY == static_cast<int>(protocol::WindowReturnReason::Busy) &&
+    OSDROP_WINDOW_DRAGGED == static_cast<int>(protocol::WindowReturnReason::Dragged));
 
 /// Runs one command of the windows layer on the mesh's thread and waits for its result.
 template <typename Command>
@@ -1593,6 +1608,49 @@ osdrop_result osdrop_mesh_drag_stopped(osdrop_mesh* mesh) {
     return OSDROP_OK;
 }
 
+osdrop_result osdrop_mesh_window_drag_started(osdrop_mesh* mesh, const uint8_t* owner_id,
+                                              uint32_t window_id) {
+    if (mesh == nullptr || (owner_id == nullptr) != (window_id == 0)) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const control::DraggedWindow window{.owner = owner_id == nullptr ? mesh->node->device_id()
+                                                                     : read_id(owner_id),
+                                        .window_id = window_id};
+    control::Control& input_layer = *mesh->control;
+    mesh->node->run([&input_layer, window](mesh::Mesh& node_mesh, TimePoint now) {
+        input_layer.window_drag_started(window);
+        node_mesh.flush(now);
+    });
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_mesh_window_drag_stopped(osdrop_mesh* mesh) {
+    if (mesh == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    control::Control& input_layer = *mesh->control;
+    mesh->node->run([&input_layer](mesh::Mesh& node_mesh, TimePoint now) {
+        input_layer.window_drag_stopped();
+        node_mesh.flush(now);
+    });
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_mesh_window_placed(osdrop_mesh* mesh, int32_t x, int32_t y,
+                                        uint8_t* out_press) {
+    if (mesh == nullptr || out_press == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    bool press = false;
+    control::Control& input_layer = *mesh->control;
+    static_cast<void>(mesh->node->run_and_wait([&](mesh::Mesh& node_mesh, TimePoint now) {
+        press = input_layer.window_placed({.x = x, .y = y});
+        node_mesh.flush(now);
+    }));
+    *out_press = press ? 1 : 0;
+    return OSDROP_OK;
+}
+
 osdrop_result osdrop_mesh_drop_finished(osdrop_mesh* mesh, uint32_t drag_id,
                                         osdrop_drag_outcome outcome) {
     if (mesh == nullptr) {
@@ -1659,7 +1717,7 @@ osdrop_result osdrop_mesh_answer_send(osdrop_mesh* mesh, const uint8_t* device_i
 
 osdrop_result osdrop_mesh_share_window(osdrop_mesh* mesh, const uint8_t* device_id,
                                        const osdrop_window_look* look, const char* app_name,
-                                       uint32_t* out_window_id) {
+                                       const uint16_t* grab, uint32_t* out_window_id) {
     if (mesh == nullptr || device_id == nullptr || look == nullptr || look->title == nullptr ||
         app_name == nullptr || out_window_id == nullptr) {
         return OSDROP_ERROR_INVALID_ARGUMENT;
@@ -1667,10 +1725,11 @@ osdrop_result osdrop_mesh_share_window(osdrop_mesh* mesh, const uint8_t* device_
     const mesh::DeviceId device = read_id(device_id);
     const protocol::WindowLook appearance = read_look(*look);
     const std::string app = app_name;
+    const auto held_at = grab == nullptr ? std::nullopt : std::optional<std::uint16_t>(*grab);
     auto result = osdrop::Expected<std::uint32_t, Error>::failure(Error::Internal);
     window::SharedWindows& windows = *mesh->windows;
     static_cast<void>(mesh->node->run_and_wait([&](mesh::Mesh& node_mesh, TimePoint now) {
-        result = windows.share(device, appearance, app);
+        result = windows.share(device, appearance, app, held_at);
         node_mesh.flush(now);
     }));
     if (!result) {
@@ -1800,16 +1859,17 @@ osdrop_result osdrop_mesh_window_input(osdrop_mesh* mesh, const uint8_t* device_
 }
 
 osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,
-                                        uint32_t window_id, osdrop_window_return_reason reason) {
+                                        uint32_t window_id, osdrop_window_return_reason reason,
+                                        uint16_t grab) {
     if (mesh == nullptr || device_id == nullptr) {
         return OSDROP_ERROR_INVALID_ARGUMENT;
     }
-    if (reason < OSDROP_WINDOW_CLOSED_BY_USER || reason > OSDROP_WINDOW_BUSY) {
+    if (reason < OSDROP_WINDOW_CLOSED_BY_USER || reason > OSDROP_WINDOW_DRAGGED) {
         return OSDROP_ERROR_VALUE_OUT_OF_RANGE;
     }
     const window::ShownWindowId id{.owner = read_id(device_id), .window_id = window_id};
     return on_windows(*mesh, [&](window::SharedWindows& windows) {
-        return windows.return_window(id, static_cast<protocol::WindowReturnReason>(reason));
+        return windows.return_window(id, static_cast<protocol::WindowReturnReason>(reason), grab);
     });
 }
 

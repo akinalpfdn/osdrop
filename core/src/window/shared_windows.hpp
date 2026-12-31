@@ -77,9 +77,11 @@ public:
 
     // --- Owner ---
     /// The window is no longer shared: bring it back to this computer's own screen. `reason` is
-    /// empty when the viewer's session ended. Not called for close().
+    /// empty when the viewer's session ended. Not called for close(). `grab`, for a window dragged
+    /// back: where the user holds it, in thousandths of its width.
     virtual void on_window_returned(std::uint32_t window_id,
-                                    std::optional<protocol::WindowReturnReason> reason) = 0;
+                                    std::optional<protocol::WindowReturnReason> reason,
+                                    std::uint16_t grab) = 0;
     /// Encode the window's current picture as a keyframe, also when it did not change.
     virtual void on_keyframe_needed(std::uint32_t window_id) = 0;
     /// The viewer's cursor came over the picture or left it, or its window got or lost the
@@ -94,8 +96,10 @@ public:
                                   std::uint16_t height) = 0;
 
     // --- Viewer ---
+    /// `grab`: the window was dragged here and is held there, in thousandths of its width.
     virtual void on_window_opened(const ShownWindowId& id, const protocol::WindowLook& look,
-                                  const std::string& app_name) = 0;
+                                  const std::string& app_name,
+                                  std::optional<std::uint16_t> grab) = 0;
     virtual void on_window_updated(const ShownWindowId& id, const protocol::WindowLook& look) = 0;
     /// `reason` is empty when the owner's session ended or this computer no longer shows the
     /// owner's windows. Not called for return_window().
@@ -131,9 +135,11 @@ public:
     /// Shares a window with the connected member `device`: its new ID. INVALID_STATE when the
     /// member is not connected, UNSUPPORTED_VERSION when it does not know shared windows,
     /// NOT_PERMITTED when it does not take this computer's, PEER_BUSY when this computer shares
-    /// as many as it can; otherwise as the encoder for a look or name that is not valid.
+    /// as many as it can; otherwise as the encoder for a look or name that is not valid. `grab`:
+    /// where the user holds a window dragged there, in thousandths of its width.
     [[nodiscard]] Expected<std::uint32_t, Error>
-    share(const DeviceId& device, const protocol::WindowLook& look, const std::string& app_name);
+    share(const DeviceId& device, const protocol::WindowLook& look, const std::string& app_name,
+          std::optional<std::uint16_t> grab = std::nullopt);
     /// The window's size, scale or title changed. NOT_FOUND for a window that is not shared.
     [[nodiscard]] Status<Error> update(std::uint32_t window_id, const protocol::WindowLook& look);
     /// Sends the window's next frame; `unit`'s window ID is not read. NOT_FOUND as above.
@@ -155,9 +161,11 @@ public:
     /// its key is ignored here.
     [[nodiscard]] Status<Error> input(const ShownWindowId& id, const control::Injection& input,
                                       TimePoint captured);
-    /// Gives a shown window back to its owner. NOT_FOUND for a window that is not shown.
+    /// Gives a shown window back to its owner. NOT_FOUND for a window that is not shown. `grab`:
+    /// for Dragged, where the user holds it, in thousandths of its width.
     [[nodiscard]] Status<Error> return_window(const ShownWindowId& id,
-                                              protocol::WindowReturnReason reason);
+                                              protocol::WindowReturnReason reason,
+                                              std::uint16_t grab = 0);
     /// The decoder lost its place: nothing more is delivered until the next keyframe.
     [[nodiscard]] Status<Error> request_keyframe(const ShownWindowId& id);
 

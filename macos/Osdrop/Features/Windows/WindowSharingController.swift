@@ -14,6 +14,7 @@ struct WindowServices: Sendable {
     let encoders: any VideoEncoderMaking
     let makeInput: @MainActor @Sendable () -> WindowInput
     let makeCursorKinds: @MainActor @Sendable () -> any CursorKindReading
+    let drags: WindowDragServices
 }
 
 /// Why a window was not sent, or came back by itself, as the menu explains it.
@@ -83,10 +84,20 @@ final class WindowSharingController {
     private var changing: Set<UInt32> = []
     /// Windows core gave back before `send` heard their ID.
     private var returnedEarly: [UInt32: WindowReturnReason] = [:]
+    /// What the other computer said about a window on its way, before its picture was there.
+    private var earlyPresence: [UInt32: (hovered: Bool, keyboard: Bool)] = [:]
+    @ObservationIgnored private let drags: WindowDragController
+    /// The last window dragged away, and whether its computer refused the cursor that carried it.
+    private var lastDragged: UInt32?
+    private var isDragRefused = false
     /// Counts up when everything is brought back, so a window on its way then does not go on.
     private var generation = 0
 
-    init(mesh: any WindowDriving, services: WindowServices, nameOf: @escaping (DeviceID) -> String) {
+    /// `releaseMove` lets go of the window the left button moves, at a point.
+    init(
+        mesh: any WindowDriving, services: WindowServices,
+        releaseMove: @escaping @MainActor (CGPoint) async -> Void, nameOf: @escaping (DeviceID) -> String
+    ) {
         self.mesh = mesh
         self.services = services
         self.nameOf = nameOf
@@ -94,6 +105,9 @@ final class WindowSharingController {
         permission = services.makePermission()
         input = services.makeInput()
         cursorKinds = services.makeCursorKinds()
+        drags = WindowDragController(
+            mesh: mesh, services: services.drags, displays: services.displays, releaseMove: releaseMove)
+        drags.send = { [weak self] carried, device in await self?.send(carried, to: device) }
     }
 
     func start() {
@@ -106,6 +120,7 @@ final class WindowSharingController {
     }
 
     func stop() {
+        drags.stop()
         bringAllBack()
         events?.cancel()
         events = nil
@@ -121,19 +136,61 @@ final class WindowSharingController {
 
     /// Shows the front window on `device`.
     func send(to device: DeviceID) async {
-        guard !isSending else { return }
+        await sendOne { () async throws(WindowNoticeError) in
+            guard self.services.isTrusted() else { throw WindowNoticeError(.needsAccessibility) }
+            guard let window = self.finder.frontWindow(), let original = window.frame else {
+                throw WindowNoticeError(.noWindow)
+            }
+            _ = try await self.move(window, from: original, grab: nil, to: device)
+        }
+    }
+
+    /// Shows a window on `device` that the user dragged there and may still hold.
+    private func send(_ carried: WindowDragController.Carried, to device: DeviceID) async {
+        await sendOne { () async throws(WindowNoticeError) in
+            let grab = Int((carried.grab * 1_000).rounded())
+            self.lastDragged = try await self.move(carried.window, from: carried.original, grab: grab, to: device)
+        }
+        if isDragRefused {
+            cursorRefused()
+        }
+    }
+
+    private func sendOne(_ work: () async throws(WindowNoticeError) -> Void) async {
+        guard !isSending else {
+            Log.windows.info("A window was not sent: another one is on its way")
+            return
+        }
         isSending = true
         notice = nil
         defer {
             isSending = false
             returnedEarly.removeAll()
+            earlyPresence.removeAll()
+            wantedSizes = wantedSizes.filter { active[$0.key] != nil }
         }
         do throws(WindowNoticeError) {
-            try await sendFrontWindow(to: device)
+            try await work()
         } catch {
             Log.windows.error("Sending a window failed: \(String(describing: error.notice), privacy: .public)")
             notice = error.notice
         }
+    }
+
+    /// Whether a connected computer shows this Mac's windows.
+    func setViewers(_ any: Bool) {
+        drags.setActive(any)
+    }
+
+    /// A computer refused the cursor (its screen is locked, say): the window it carried comes back.
+    func cursorRefused() {
+        guard let id = lastDragged else {
+            isDragRefused = true  // it is on its way
+            return
+        }
+        isDragRefused = false
+        lastDragged = nil
+        bringBack(id)
     }
 
     func bringBack(_ id: UInt32) {
@@ -163,15 +220,24 @@ final class WindowSharingController {
         case .keyframeNeeded(let id):
             active[id]?.pipeline.requestKeyframe()
         case .presence(let id, let hovered, let keyboard):
+            if active[id] == nil, isSending {
+                earlyPresence[id] = (hovered, keyboard)
+            }
             presence(id, hovered: hovered, keyboard: keyboard)
         case .resize(let id, let width, let height):
-            guard active[id] != nil else { return }
+            guard active[id] != nil || isSending else { return }
             wantedSizes[id] = CGSize(width: width, height: height)
             Task { await self.resizeAsWanted(id) }
         case .input(let id, let event):
             if used == id, let entry = active[id] {
                 input.apply(event, to: entry.target)
             }
+        case .taken(let device):
+            lastDragged = nil
+            isDragRefused = false
+            drags.taken(to: device)
+        case .held(let held):
+            drags.held(held)
         }
     }
 
@@ -190,8 +256,8 @@ final class WindowSharingController {
     }
 
     /// The other computer's cursor and keyboard are in no window any more.
-    private func leave() {
-        input.end()
+    private func leave(keepingCursor: Bool = false) {
+        input.end(keepingCursor: keepingCursor)
         used = nil
         cursorWatch?.cancel()
         cursorWatch = nil
@@ -223,26 +289,38 @@ final class WindowSharingController {
             }
             return
         }
+        if case .dragged(let grab) = reason, let entry = active[id] {
+            land(id, entry, grab: CGFloat(grab) / 1_000)
+            return
+        }
         end(id, telling: nil)
         notice = Self.notice(for: reason, name: nameOf(window.device))
+    }
+
+    /// The user dragged the window back: it goes under the cursor, at the size it had here.
+    private func land(_ id: UInt32, _ entry: Active, grab: CGFloat) {
+        end(id, telling: nil, to: drags.landing(entry.original.size, grab: grab))
+        entry.window.raise()
+        drags.landed(.init(window: entry.window, original: entry.original, grab: grab))
     }
 
     // MARK: - Sending
 
     private struct WindowNoticeError: Error {
-        let notice: WindowNotice
-        init(_ notice: WindowNotice) { self.notice = notice }
+        /// Nil when nothing went wrong: the user took the window back meanwhile.
+        let notice: WindowNotice?
+        init(_ notice: WindowNotice?) { self.notice = notice }
     }
 
-    private func sendFrontWindow(to device: DeviceID) async throws(WindowNoticeError) {
+    /// Moves `window` to a stage and shows it on `device`: its ID. `original` is where it goes when
+    /// it is brought back, and gives its size; `grab` where the user holds a window they dragged.
+    private func move(
+        _ window: any AppWindow, from original: CGRect, grab: Int?, to device: DeviceID
+    ) async throws(WindowNoticeError) -> UInt32 {
         let started = generation
-        guard services.isTrusted() else { throw WindowNoticeError(.needsAccessibility) }
         guard permission.isGranted else {
             permission.request()
             throw WindowNoticeError(.needsScreenRecording)
-        }
-        guard let window = finder.frontWindow(), let original = window.frame else {
-            throw WindowNoticeError(.noWindow)
         }
         guard !window.isFullScreen else { throw WindowNoticeError(.fullScreen) }
         let taken = Set(active.values.map(\.slot))
@@ -250,54 +328,86 @@ final class WindowSharingController {
             throw WindowNoticeError(.tooMany)
         }
 
-        let stage: any WindowStage
+        // A dragged window opens on the other computer at once, under the cursor that carried it;
+        // its picture follows. Another one opens with its picture ready to go.
+        var opened: Opened?
+        if let grab {
+            opened = try await open(window, StageSize(window: original.size), grab: grab, on: device)
+        }
+        do throws(WindowNoticeError) {
+            let stage = try await makeStage(for: original.size, slot: slot)
+            // From here on every failure puts the window back before the display goes.
+            do throws(WindowNoticeError) {
+                guard generation == started else { throw WindowNoticeError(.failed) }
+                guard window.setFrame(stage.windowFrame) else { throw WindowNoticeError(.cannotMove) }
+                window.raise()
+                if opened == nil {
+                    opened = try await open(window, stage.size, grab: nil, on: device)
+                }
+                guard let opened else { throw WindowNoticeError(.failed) }
+                if let reason = returnedEarly[opened.id] {
+                    throw WindowNoticeError(Self.notice(for: reason, name: nameOf(device)))
+                }
+                guard generation == started else { throw WindowNoticeError(.failed) }
+                await show(window, original: original, on: stage, slot: slot, at: device, as: opened)
+                return opened.id
+            } catch {
+                putBack(window, to: original)
+                stage.close()
+                throw error
+            }
+        } catch {
+            if let opened, returnedEarly[opened.id] == nil {
+                close(opened.id, generation == started ? .failed : .broughtBack)
+            }
+            throw error
+        }
+    }
+
+    private func makeStage(for size: CGSize, slot: Int) async throws(WindowNoticeError) -> any WindowStage {
         do {
-            stage = try await staging.makeStage(for: original.size, slot: slot)
+            return try await staging.makeStage(for: size, slot: slot)
         } catch {
             Log.windows.error("No display for a window: \(String(describing: error), privacy: .public)")
             throw WindowNoticeError(.failed)
         }
-        // From here on every failure puts the window back before the display goes.
-        do throws(WindowNoticeError) {
-            guard generation == started else { throw WindowNoticeError(.failed) }
-            guard window.setFrame(stage.windowFrame) else { throw WindowNoticeError(.cannotMove) }
-            window.raise()
-            try await show(window, original: original, on: stage, slot: slot, at: device, started: started)
+    }
+
+    /// A window the other computer knows.
+    private struct Opened {
+        let id: UInt32
+        let look: WindowLook
+        let appName: String
+    }
+
+    private func open(
+        _ window: any AppWindow, _ size: StageSize, grab: Int?, on device: DeviceID
+    ) async throws(WindowNoticeError) -> Opened {
+        let appName = DeviceName.clean(window.appName)
+        let look = WindowLook(
+            pixelWidth: UInt16(clamping: size.pixels.width), pixelHeight: UInt16(clamping: size.pixels.height),
+            scalePercent: UInt16(size.scale * 100), title: WireText.cut(window.title, toBytes: 255))
+        do throws(CoreError) {
+            let id = try await mesh.shareWindow(look, appName: appName, grab: grab, with: device)
+            return Opened(id: id, look: look, appName: appName)
         } catch {
-            putBack(window, to: original)
-            stage.close()
-            throw error
+            throw WindowNoticeError(Self.notice(for: error, name: nameOf(device)))
         }
     }
 
     private func show(
         _ window: any AppWindow, original: CGRect, on stage: any WindowStage, slot: Int, at device: DeviceID,
-        started: Int
-    ) async throws(WindowNoticeError) {
-        let title = WireText.cut(window.title, toBytes: 255)
-        let appName = DeviceName.clean(window.appName)
-        let look = WindowLook(
-            pixelWidth: UInt16(clamping: stage.size.pixels.width),
-            pixelHeight: UInt16(clamping: stage.size.pixels.height), scalePercent: UInt16(stage.size.scale * 100),
-            title: title)
-        let id: UInt32
-        do throws(CoreError) {
-            id = try await mesh.shareWindow(look, appName: appName, with: device)
-        } catch {
-            throw WindowNoticeError(Self.notice(for: error, name: nameOf(device)))
-        }
-        if let reason = returnedEarly[id] {
-            throw WindowNoticeError(Self.notice(for: reason, name: nameOf(device)) ?? .failed)
-        }
+        as opened: Opened
+    ) async {
+        let id = opened.id
         let pipeline = makePipeline(id, on: stage)
-        guard generation == started else {
-            close(id, .broughtBack)
-            throw WindowNoticeError(.failed)
-        }
         active[id] = Active(
-            window: window, original: original, stage: stage, slot: slot, pipeline: pipeline, look: look)
-        windows.append(SharedWindow(id: id, device: device, appName: appName, title: title))
+            window: window, original: original, stage: stage, slot: slot, pipeline: pipeline, look: opened.look)
+        windows.append(SharedWindow(id: id, device: device, appName: opened.appName, title: opened.look.title))
         window.follow { [weak self] change in self?.changed(id, change) }
+        if let said = earlyPresence.removeValue(forKey: id) {
+            presence(id, hovered: said.hovered, keyboard: said.keyboard)
+        }
         changing.insert(id)  // another size waits until the picture is there
         do {
             try await pipeline.start()
@@ -321,7 +431,7 @@ final class WindowSharingController {
 
     /// Gives a window the last size the other computer asked for, one change at a time.
     private func resizeAsWanted(_ id: UInt32) async {
-        guard !changing.contains(id) else { return }
+        guard active[id] != nil, !changing.contains(id) else { return }
         changing.insert(id)
         defer { changing.remove(id) }
         while let picture = wantedSizes.removeValue(forKey: id), active[id] != nil {
@@ -414,16 +524,17 @@ final class WindowSharingController {
     // MARK: - Ending
 
     /// Puts the window back and removes its display, at once; `reason` tells the other computer.
-    private func end(_ id: UInt32, telling reason: WindowCloseReason?) {
+    /// `place`: where the cursor brought it, instead of where it was.
+    private func end(_ id: UInt32, telling reason: WindowCloseReason?, to place: CGRect? = nil) {
         guard let entry = active.removeValue(forKey: id) else { return }
         windows.removeAll { $0.id == id }
         wantedSizes[id] = nil
         if used == id {
-            leave()
+            leave(keepingCursor: place != nil)
         }
         entry.window.stopFollowing()
         if reason != .appClosed {
-            putBack(entry.window, to: entry.original)
+            putBack(entry.window, to: place ?? entry.original)
         }
         entry.stage.close()
         let pipeline = entry.pipeline
@@ -474,7 +585,7 @@ final class WindowSharingController {
 
     private static func notice(for reason: WindowReturnReason, name: String) -> WindowNotice? {
         switch reason {
-        case .closedByUser: nil
+        case .closedByUser, .dragged: nil
         case .notPermitted, .busy: .refused(name: name)
         case .disconnected: .disconnected(name: name)
         case .failed: .failed

@@ -10,7 +10,7 @@ changes are additive and raise the minor version.
 
 Minor versions: 0 is the first release (0.1.x); 1 adds platforms 3, Android, and 4, iOS, and sending files
 (SendOffer, SendResult, object kind 3) (0.2.0); 2 adds shared windows (Capabilities bit 5, messages
-0x60–0x6B, WindowMotion, video datagrams).
+0x33–0x35 and 0x60–0x6B, WindowMotion, video datagrams).
 
 ## Conventions
 
@@ -124,6 +124,9 @@ plaintext messages (65552 with the 16-byte AEAD tag). A control message is:
 | 0x30 | DragProbe | controller → computer under the cursor: is a drag in progress there? |
 | 0x31 | DragOffer | reply to DragProbe, and to the drop target when the drag crosses |
 | 0x32 | DragResult | drop target → source and controller; controller → source when no target ends it |
+| 0x33 | WindowDragOffer | computer under the cursor → controller: a window is moved there (minor 2) |
+| 0x34 | WindowDragTaken | controller → computer the window is on: it goes elsewhere (minor 2) |
+| 0x35 | WindowDragHeld | controller → computer entered: its button holds a window on its way (minor 2) |
 | 0x40 | ClipboardAnnounce | the sender's clipboard changed |
 | 0x50 | SendOffer | sender → one member: files sent to it (minor 1) |
 | 0x51 | SendResult | that member → sender: how the sent files ended (minor 1) |
@@ -526,6 +529,48 @@ item:
 
 Sent by the target, and by the controller when the drag ends without one (see above).
 
+### Window drags (minor 2)
+
+A window moved by its title bar with the left button crosses edges as a drag of files does, but no
+drag travels with the cursor: each crossing ends the move on one side, and the window ("Shared
+windows") takes the button up again on the other. A window that is on its owner goes to a computer
+that shows its windows (Capabilities bit 5); a shared one goes only back to its owner.
+
+- **Probe.** A computer where a window is being moved answers DragProbe with WindowDragOffer instead
+  of DragOffer. The controller asks itself when the window moves on its own screens. As for files,
+  the edges the window may cross then stop being walls.
+- **Crossing.** The controller sends WindowDragTaken to the computer the window is on, before the
+  Leave; that computer ends the move and releases the button itself, away from the edge, so its
+  system does not tile the window there. After the Enter the controller sends WindowDragHeld to the
+  computer it entered. Neither goes to the controller itself.
+- **Handing over.** The owner sends WindowOpen with `dragged` 1 to the target; a viewer sends
+  WindowReturn 5 to the owner. Either may arrive after the button went up.
+- **Holding.** The window goes under the cursor, held at `grab`, and follows it until the button goes
+  up or the controller's entry ends. A window that arrives after that stays where the cursor is.
+  From then on it can be moved and taken again.
+
+#### 0x33 WindowDragOffer
+
+| Field | Type | Values |
+|-------|------|--------|
+| probe_id | u32 | the DragProbe answered; not 0 |
+| drag_id | u32 | not 0; unique per sender, together with its file drags |
+| owner | device_id | the computer the window's app runs on; not zero |
+| window_id | u32 | the owner's ID of the shared window; 0: it is on its owner |
+
+#### 0x34 WindowDragTaken
+
+| Field | Type | Values |
+|-------|------|--------|
+| drag_id | u32 | from the WindowDragOffer; not 0. Ignored when that move ended |
+| target | device_id | the computer the window goes to; not zero |
+
+Accepted only from the computer that controls the receiver, like the next one.
+
+#### 0x35 WindowDragHeld
+
+`control_id` (u32, not 0) of the Enter before it.
+
 ### 0x40 ClipboardAnnounce
 
 Formats only; contents travel on a transfer stream when someone pastes (DEVPLAN, clipboard).
@@ -611,6 +656,9 @@ The picture travels in video datagrams.
 | Field | Type | Values |
 |-------|------|--------|
 | window_id | u32 | not 0 |
+| dragged | u8 | 1 the user dragged it there ("Window drags"), otherwise 0 |
+| reserved | u8 | 0 |
+| grab | u16 | 0–1000: where the user holds it, in thousandths of its width from the left; 0 unless dragged |
 | look | look | |
 | app_name | string | 1–64 bytes |
 
@@ -634,7 +682,9 @@ configuration.
 | Field | Type | Values |
 |-------|------|--------|
 | window_id | u32 | not 0 |
-| reason | u8 | 1 the viewer's user closed it, 2 not permitted, 3 the viewer cannot show it, 4 the viewer shows as many windows as it can |
+| reason | u8 | 1 the viewer's user closed it, 2 not permitted, 3 the viewer cannot show it, 4 the viewer shows as many windows as it can, 5 the user dragged it back ("Window drags") |
+| reserved | u8 | 0 |
+| grab | u16 | as in WindowOpen; 0 unless the reason is 5 |
 
 #### 0x64 KeyframeRequest
 

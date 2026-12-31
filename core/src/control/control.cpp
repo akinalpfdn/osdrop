@@ -224,6 +224,10 @@ void Control::input(const Input& input, TimePoint captured) {
                 if (m.button == kDragButton && m.action == protocol::ButtonAction::Up) {
                     probe_.reset();
                     carry(std::nullopt); // dropped, wherever the cursor is
+                    carry_window(std::nullopt);
+                    if (held_window_ && held_window_->controller == self_) {
+                        let_window_go();
+                    }
                     if (!away_ && outgoing_ && outgoing_->detached) {
                         withdraw_outgoing(); // its files were taken, but it stayed here
                     }
@@ -347,9 +351,15 @@ void Control::moved(const PointerMoved& moved, TimePoint captured) {
     }
     if (update.device == self_) {
         if (away_) { // pushed back through an edge
-            send(away_->device, protocol::Leave{.control_id = away_->control_id,
-                                                .reason = protocol::LeaveReason::Returned});
+            const Away left = *away_;
+            const bool brings_window = carried_window_.has_value();
+            hand_over_window(self_); // before the Leave, which ends what is held there
+            send(left.device, protocol::Leave{.control_id = left.control_id,
+                                              .reason = protocol::LeaveReason::Returned});
             come_home(update.position, CaptureEnd::Returned, std::nullopt);
+            if (brings_window) {
+                hold_window(self_);
+            }
         }
         return;
     }
@@ -371,9 +381,12 @@ void Control::moved(const PointerMoved& moved, TimePoint captured) {
 }
 
 void Control::cross(const DeviceId& device, Point position) {
+    const bool brings_window = carried_window_.has_value();
     if (away_) {
-        send(away_->device, protocol::Leave{.control_id = away_->control_id,
-                                            .reason = protocol::LeaveReason::CrossedOn});
+        const Away left = *away_;
+        hand_over_window(device); // before the Leave, which ends what is held there
+        send(left.device, protocol::Leave{.control_id = left.control_id,
+                                          .reason = protocol::LeaveReason::CrossedOn});
     } else {
         if (carried_ && incoming_ && incoming_->controller == self_) {
             end_incoming(false); // the drag shown here moves on with the cursor
@@ -383,6 +396,7 @@ void Control::cross(const DeviceId& device, Point position) {
             outgoing_->parked = true; // this computer's own drag waits at the edge
         }
         observer_.on_capture_began(device, physical_.keys());
+        hand_over_window(device);
     }
     if (carried_) {
         send(device, carried_->offer); // before the Enter that refers to it
@@ -390,18 +404,21 @@ void Control::cross(const DeviceId& device, Point position) {
     const auto peer = peers_.find(device);
     const bool swap = settings_.modifier_mapping == ModifierMapping::Shortcuts &&
                       peer != peers_.end() && peer->second.platform != platform_;
-    away_ = Away{.device = device,
-                 .control_id = next_control_id(),
-                 .sent = position,
-                 .swap_modifiers = swap};
+    const std::uint32_t control_id = next_control_id();
+    away_ =
+        Away{.device = device, .control_id = control_id, .sent = position, .swap_modifiers = swap};
     const std::uint8_t modifiers = physical_.modifiers();
     send(device,
-         protocol::Enter{.control_id = away_->control_id,
+         protocol::Enter{.control_id = control_id,
                          .x = coord(position.x),
                          .y = coord(position.y),
                          .modifiers = swap ? swap_control_and_command(modifiers) : modifiers,
                          .locks = caps_lock_ ? protocol::kCapsLock : std::uint8_t{0},
                          .drag_id = carried_ ? carried_->offer.drag_id : 0});
+    if (brings_window) {
+        send(device, protocol::WindowDragHeld{.control_id = control_id});
+        carry_window(std::nullopt); // over there it is a drag of its own
+    }
 }
 
 void Control::come_home(Point cursor, CaptureEnd reason,
@@ -430,6 +447,7 @@ void Control::come_home(Point cursor, CaptureEnd reason,
     if (carried_) {
         carry_home(carried_->offer, cursor, reason);
     }
+    carry_window(std::nullopt);
 }
 
 void Control::refresh() {
@@ -440,7 +458,9 @@ void Control::refresh() {
     for (const auto& [device, peer] : peers_) {
         // A drag goes only where it can be dropped, or back to where it started.
         const bool takes_drag = !carried_ || peer.drag_target || device == carried_->offer.source;
-        if (peer.responsive && peer.accepts_control && takes_drag) {
+        const bool takes_window = !carried_window_ || window_can_go(carried_window_->window,
+                                                                    carried_window_->from, device);
+        if (peer.responsive && peer.accepts_control && takes_drag && takes_window) {
             reachable.insert(device);
         }
     }
@@ -494,7 +514,7 @@ std::optional<std::string_view> Control::held_back() const {
     if (locked_) {
         return "the cursor is locked to the computer it is on";
     }
-    if (!physical_.buttons().empty() && !carried_) {
+    if (!physical_.buttons().empty() && !carried_ && !carried_window_) {
         return "a mouse button is down";
     }
     const std::uint8_t required = settings_.crossing_modifiers;
@@ -600,6 +620,9 @@ void Control::inject_button(Controlled& controlled, const protocol::ButtonEvent&
         outgoing_->detached) {
         withdraw_outgoing(); // its files were taken, but it stayed here
     }
+    if (event.button == kDragButton && event.action == protocol::ButtonAction::Up) {
+        let_window_go();
+    }
 }
 
 void Control::receive_motion(Controlled& controlled, const protocol::PointerMotion& motion) {
@@ -649,6 +672,7 @@ void Control::release(std::string_view why, bool left) {
         outgoing_->parked = true; // the left button stays down: the drag waits for its outcome
     }
     release_held(controlled);
+    let_window_go();
     controlled_.reset();
     latencies_.clear();
     next_latency_ = 0;
@@ -761,6 +785,20 @@ bool Control::handle(const DeviceId& device, const protocol::ControlMessage& mes
                 receive_result(device, m);
                 return true;
             },
+            [&](const protocol::WindowDragOffer& m) {
+                receive_window_offer(device, m);
+                return true;
+            },
+            [&](const protocol::WindowDragTaken& m) {
+                receive_window_taken(device, m);
+                return true;
+            },
+            [&](const protocol::WindowDragHeld& m) {
+                if (controlled_by(device, m.control_id) != nullptr) {
+                    hold_window(device);
+                }
+                return true;
+            },
             [&](const auto& /*other*/) { return false; },
         },
         message);
@@ -811,6 +849,7 @@ void Control::on_peer_connected(const DeviceId& device, const crypto::Key& peer_
              .accepts_control = (capabilities.features & protocol::kFeatureTakesControl) != 0,
              .drag_source = (capabilities.features & protocol::kFeatureDragSource) != 0,
              .drag_target = (capabilities.features & protocol::kFeatureDragTarget) != 0,
+             .shows_windows = (capabilities.features & protocol::kFeatureWindows) != 0,
              .platform = hello.platform};
     refresh();
     next_.on_peer_connected(device, peer_key, hello, capabilities);
@@ -828,6 +867,10 @@ void Control::on_peer_disconnected(const DeviceId& device, std::optional<Error> 
     }
     if (carried_ && carried_->offer.source == device) {
         carry(std::nullopt); // nothing to fetch any more
+    }
+    if (carried_window_ &&
+        (carried_window_->from == device || carried_window_->window.owner == device)) {
+        carry_window(std::nullopt);
     }
     refresh();
     if (controlled_ && controlled_->controller == device) {
@@ -849,6 +892,7 @@ void Control::on_peer_capabilities(const DeviceId& device,
             (capabilities.features & protocol::kFeatureTakesControl) != 0;
         peer->second.drag_source = (capabilities.features & protocol::kFeatureDragSource) != 0;
         peer->second.drag_target = (capabilities.features & protocol::kFeatureDragTarget) != 0;
+        peer->second.shows_windows = (capabilities.features & protocol::kFeatureWindows) != 0;
         refresh();
     }
     next_.on_peer_capabilities(device, capabilities);

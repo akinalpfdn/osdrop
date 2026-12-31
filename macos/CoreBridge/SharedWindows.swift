@@ -66,14 +66,17 @@ public enum WindowReturnReason: Sendable, Equatable {
     case failed
     /// It shows as many windows as it can.
     case busy
+    /// Its user dragged it back, holding it at `grab` thousandths of its width from the left.
+    case dragged(grab: Int)
     /// Its session ended.
     case disconnected
 
-    init(_ raw: UInt8) {
+    init(_ raw: UInt8, grab: UInt16) {
         switch UInt32(raw) {
         case OSDROP_WINDOW_CLOSED_BY_USER.rawValue: self = .closedByUser
         case OSDROP_WINDOW_NOT_PERMITTED.rawValue: self = .notPermitted
         case OSDROP_WINDOW_BUSY.rawValue: self = .busy
+        case OSDROP_WINDOW_DRAGGED.rawValue: self = .dragged(grab: Int(grab))
         case 0: self = .disconnected
         default: self = .failed
         }
@@ -103,6 +106,12 @@ public enum WindowEvent: Sendable, Equatable {
     case input(UInt32, ControlInput)
     /// The other computer's user gave the window this size, in points of its whole picture.
     case resize(UInt32, width: Int, height: Int)
+    /// The cursor carried the window that `windowDragStarted` reported to `device`: end its move,
+    /// which includes releasing the left button, and share it with `device`.
+    case taken(by: DeviceID)
+    /// The cursor came here with a window that is on its way, its button still down (true); the
+    /// button went up or the cursor left again (false).
+    case held(Bool)
 }
 
 extension Mesh {
@@ -113,16 +122,28 @@ extension Mesh {
 
     /// Shows a window of this computer on the connected member `device`: the window's ID.
     /// `.unsupportedVersion` when its Osdrop is too old, `.notPermitted` when it does not take this
-    /// computer's windows, `.peerBusy` when this computer shares as many as it can.
+    /// computer's windows, `.peerBusy` when this computer shares as many as it can. `grab`: where
+    /// the user holds a window dragged there, in thousandths of its width from the left.
     public func shareWindow(
-        _ look: WindowLook, appName: String, with device: DeviceID
+        _ look: WindowLook, appName: String, grab: Int?, with device: DeviceID
     ) throws(CoreError) -> UInt32 {
         var id: UInt32 = 0
+        let permille = grab.map { [UInt16(clamping: $0)] }  // C takes a pointer, or none
         try check(
             look.withRaw { look in
-                withHandle { osdrop_mesh_share_window($0, device.bytes, look, appName, &id) }
+                withHandle { osdrop_mesh_share_window($0, device.bytes, look, appName, permille, &id) }
             })
         return id
+    }
+
+    /// The held left button moves a window of this computer: `.taken` says when the cursor carried
+    /// it to another one.
+    public func windowDragStarted() throws(CoreError) {
+        try check(withHandle { osdrop_mesh_window_drag_started($0, nil, 0) })
+    }
+
+    public func windowDragStopped() throws(CoreError) {
+        try check(withHandle { osdrop_mesh_window_drag_stopped($0) })
     }
 
     /// The window's size, scale or title changed; `.notFound` once it is not shared any more.

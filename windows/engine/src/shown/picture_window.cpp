@@ -142,10 +142,9 @@ HCURSOR cursor_of(osdrop_cursor_kind kind) {
     return system(IDC_ARROW);
 }
 
-/// Where a new window goes: centred in the work area of the cursor's monitor.
-RECT placement_of(const win::ShownLook& look) {
-    POINT cursor{};
-    GetCursorPos(&cursor);
+/// Where a new window goes: centred in the work area of the cursor's monitor, or with its title bar
+/// under the cursor, held at `grab`.
+RECT placement_of(const win::ShownLook& look, POINT cursor, std::optional<std::uint16_t> grab) {
     HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO info{};
     info.cbSize = sizeof(info);
@@ -166,6 +165,14 @@ RECT placement_of(const win::ShownLook& look) {
          .height = static_cast<std::int32_t>(work.bottom - work.top - border_height)});
     const LONG width = client.width + border_width;
     const LONG height = client.height + border_height;
+    if (grab) {
+        const LONG held_left = cursor.x - win::held_at(width, *grab, dpi);
+        const LONG held_top = cursor.y + border.top / 2; // the middle of the title bar
+        return {.left = held_left,
+                .top = held_top,
+                .right = held_left + width,
+                .bottom = held_top + height};
+    }
     const LONG left = work.left + (work.right - work.left - width) / 2;
     const LONG top = work.top + (work.bottom - work.top - height) / 2;
     return {.left = left, .top = top, .right = left + width, .bottom = top + height};
@@ -192,7 +199,8 @@ std::wstring wide(const std::string& text) {
 } // namespace
 
 PictureWindow::PictureWindow(const win::ShownWindow& window, const win::ShownLook& look,
-                             std::string app_name, win::WindowOwnerLink& link, Listener listener)
+                             std::string app_name, std::optional<std::uint16_t> grab,
+                             win::WindowOwnerLink& link, Listener listener)
     : id_(window), link_(&link), app_name_(std::move(app_name)), listener_(std::move(listener)),
       view_(size_of(look), click_settings(),
             {.presence =
@@ -202,7 +210,7 @@ PictureWindow::PictureWindow(const win::ShownWindow& window, const win::ShownLoo
              .input = [&link,
                        window](const osdrop_input& input) { link.window_input(window, input); }}),
       sizing_(size_of(look), look.scale_percent), cursor_(cursor_of(OSDROP_CURSOR_ARROW)) {
-    if (!create(look)) {
+    if (!create(look, grab)) {
         return;
     }
     RECT client{};
@@ -245,11 +253,16 @@ ATOM PictureWindow::window_class() {
     return registered;
 }
 
-bool PictureWindow::create(const win::ShownLook& look) {
+bool PictureWindow::create(const win::ShownLook& look, std::optional<std::uint16_t> grab) {
     if (window_class() == 0) {
         return false;
     }
-    const RECT frame = placement_of(look);
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    const RECT frame = placement_of(look, cursor, grab);
+    if (grab) {
+        held_at_ = cursor;
+    }
     window_ = CreateWindowExW(0, kWindowClass, L"", kStyle, frame.left, frame.top,
                               frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr,
                               this_module(), nullptr);
@@ -309,8 +322,14 @@ std::optional<LRESULT> PictureWindow::handle(UINT message, WPARAM wparam, LPARAM
     case WM_ENTERSIZEMOVE:
         in_size_move_ = true;
         return 0;
+    case WM_MOVING:
+        moving(*reinterpret_cast<const RECT*>(lparam));
+        return std::nullopt;
     case WM_EXITSIZEMOVE:
         in_size_move_ = false;
+        if (std::exchange(moving_, false)) {
+            listener_.moving(false);
+        }
         ask_for_size();
         return 0;
     case WM_DPICHANGED: {
@@ -347,6 +366,17 @@ std::optional<LRESULT> PictureWindow::handle(UINT message, WPARAM wparam, LPARAM
         return handle_keyboard(message, wparam, lparam);
     }
     return handle_mouse(message, wparam, lparam);
+}
+
+void PictureWindow::moving(const RECT& frame) {
+    if (moving_) {
+        return;
+    }
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    grab_ = win::grab_of(cursor.x - frame.left, frame.right - frame.left);
+    moving_ = true;
+    listener_.moving(true);
 }
 
 void PictureWindow::resized(win::PixelSize client) {

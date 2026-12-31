@@ -11,6 +11,10 @@ constexpr std::int64_t kStandardDpi = 96;
 constexpr std::int32_t kLargestSide = 8192; // the protocol's limit
 /// Sizes this close are the same: owners round to even points, and scaled pixels to whole ones.
 constexpr std::int32_t kTolerance = 1;
+constexpr std::int64_t kGrabWhole = 1000;
+/// What a title bar holds at its left end, and at its right end, with some room.
+constexpr std::int64_t kIconPoints = 48;
+constexpr std::int64_t kButtonsPoints = 160;
 
 std::int32_t points_of(std::int32_t pixels, std::uint32_t dpi) {
     const std::int64_t scale = std::max<std::int64_t>(dpi, 1);
@@ -23,6 +27,24 @@ PixelSize points_of(PixelSize client, std::uint32_t dpi) {
 }
 
 } // namespace
+
+std::int32_t held_at(std::int32_t width, std::uint16_t grab, std::uint32_t dpi) {
+    const auto scaled = [dpi](std::int64_t points) {
+        return static_cast<std::int32_t>(points * dpi / kStandardDpi);
+    };
+    const std::int32_t least = scaled(kIconPoints);
+    const std::int32_t most = std::max(least, width - scaled(kButtonsPoints));
+    const auto wanted = static_cast<std::int32_t>(std::int64_t{width} * grab / kGrabWhole);
+    return std::clamp(wanted, least, most);
+}
+
+std::uint16_t grab_of(std::int32_t offset, std::int32_t width) {
+    if (width <= 0) {
+        return 0;
+    }
+    return static_cast<std::uint16_t>(
+        std::clamp<std::int64_t>(std::int64_t{offset} * kGrabWhole / width, 0, kGrabWhole));
+}
 
 void WindowSizing::settled(PixelSize client, std::uint32_t dpi) {
     points_ = points_of(client, dpi);

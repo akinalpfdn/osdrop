@@ -111,6 +111,7 @@ struct Events {
         std::uint16_t pixel_width = 0;
         std::string title;
         std::string app_name;
+        std::optional<std::uint16_t> grab{};
         std::vector<Bytes> frames;
     };
     std::vector<Window> windows;
@@ -276,13 +277,15 @@ osdrop_mesh_callbacks callbacks_for(Events& events) {
         });
     };
     callbacks.window_opened = [](void* context, const uint8_t* device_id, uint32_t window_id,
-                                 const osdrop_window_look* look, const char* app_name) {
+                                 const osdrop_window_look* look, const char* app_name,
+                                 uint8_t dragged, uint16_t grab) {
         auto* events = static_cast<Events*>(context);
         events->update([&] {
             Events::Window window{.id = window_id,
                                   .pixel_width = look->pixel_width,
                                   .title = look->title,
                                   .app_name = app_name};
+            window.grab = dragged == 1 ? std::optional(grab) : std::nullopt;
             std::copy_n(device_id, window.device.size(), window.device.begin());
             events->windows.push_back(std::move(window));
         });
@@ -304,7 +307,8 @@ osdrop_mesh_callbacks callbacks_for(Events& events) {
         auto* events = static_cast<Events*>(context);
         events->update([&] { events->windows_closed.emplace_back(window_id, reason); });
     };
-    callbacks.window_returned = [](void* context, uint32_t window_id, uint8_t reason) {
+    callbacks.window_returned = [](void* context, uint32_t window_id, uint8_t reason,
+                                   uint16_t /*grab*/) {
         auto* events = static_cast<Events*>(context);
         events->update([&] { events->windows_returned.emplace_back(window_id, reason); });
     };
@@ -1434,7 +1438,8 @@ TEST(CapiMesh, AWindowIsSharedShownAndGivenBack) {
     osdrop_window_look look{
         .pixel_width = 640, .pixel_height = 480, .scale_percent = 200, .title = "main.swift"};
     std::uint32_t id = 0;
-    ASSERT_EQ(osdrop_mesh_share_window(mac.mesh, pc.device_id.data(), &look, "Xcode", &id),
+    const std::uint16_t grab = 250;
+    ASSERT_EQ(osdrop_mesh_share_window(mac.mesh, pc.device_id.data(), &look, "Xcode", &grab, &id),
               OSDROP_OK);
     ASSERT_TRUE(pc.events.wait_for([&] { return pc.events.windows.size() == 1; }));
     ASSERT_TRUE(mac.events.wait_for([&] { return !mac.events.keyframes_needed.empty(); }));
@@ -1457,12 +1462,13 @@ TEST(CapiMesh, AWindowIsSharedShownAndGivenBack) {
         EXPECT_EQ(window.id, id);
         EXPECT_EQ(window.pixel_width, 640);
         EXPECT_EQ(window.app_name, "Xcode");
+        EXPECT_EQ(window.grab, grab);
         EXPECT_EQ(window.frames[0], picture);
     }
     EXPECT_EQ(osdrop_mesh_request_window_keyframe(pc.mesh, mac.device_id.data(), id), OSDROP_OK);
-    ASSERT_EQ(
-        osdrop_mesh_return_window(pc.mesh, mac.device_id.data(), id, OSDROP_WINDOW_CLOSED_BY_USER),
-        OSDROP_OK);
+    ASSERT_EQ(osdrop_mesh_return_window(pc.mesh, mac.device_id.data(), id,
+                                        OSDROP_WINDOW_CLOSED_BY_USER, 0),
+              OSDROP_OK);
     ASSERT_TRUE(mac.events.wait_for([&] { return mac.events.windows_returned.size() == 1; }));
     EXPECT_EQ(mac.events.read([&] { return mac.events.windows_returned[0]; }),
               (std::pair<std::uint32_t, std::uint8_t>{id, OSDROP_WINDOW_CLOSED_BY_USER}));
@@ -1476,9 +1482,9 @@ TEST(CapiMesh, WindowCommandsRefuseInvalidArguments) {
     const osdrop_window_look look{
         .pixel_width = 640, .pixel_height = 480, .scale_percent = 200, .title = "a"};
     std::uint32_t id = 0;
-    EXPECT_EQ(osdrop_mesh_share_window(mac.mesh, stranger.data(), &look, "App", &id),
+    EXPECT_EQ(osdrop_mesh_share_window(mac.mesh, stranger.data(), &look, "App", nullptr, &id),
               OSDROP_ERROR_INVALID_STATE);
-    EXPECT_EQ(osdrop_mesh_share_window(mac.mesh, stranger.data(), &look, nullptr, &id),
+    EXPECT_EQ(osdrop_mesh_share_window(mac.mesh, stranger.data(), &look, nullptr, nullptr, &id),
               OSDROP_ERROR_INVALID_ARGUMENT);
     const Bytes picture(10, 1);
     osdrop_video_frame frame{.data = picture.data(),
@@ -1494,8 +1500,15 @@ TEST(CapiMesh, WindowCommandsRefuseInvalidArguments) {
     EXPECT_EQ(osdrop_mesh_close_window(mac.mesh, 1, static_cast<osdrop_window_close_reason>(4)),
               OSDROP_ERROR_VALUE_OUT_OF_RANGE);
     EXPECT_EQ(osdrop_mesh_return_window(mac.mesh, stranger.data(), 1,
-                                        static_cast<osdrop_window_return_reason>(5)),
+                                        static_cast<osdrop_window_return_reason>(6), 0),
               OSDROP_ERROR_VALUE_OUT_OF_RANGE);
+    EXPECT_EQ(osdrop_mesh_window_drag_started(mac.mesh, nullptr, 1), OSDROP_ERROR_INVALID_ARGUMENT)
+        << "only a window of another computer has an ID";
+    EXPECT_EQ(osdrop_mesh_window_drag_started(mac.mesh, nullptr, 0), OSDROP_OK);
+    EXPECT_EQ(osdrop_mesh_window_drag_stopped(mac.mesh), OSDROP_OK);
+    std::uint8_t press = 1;
+    EXPECT_EQ(osdrop_mesh_window_placed(mac.mesh, 0, 0, &press), OSDROP_OK);
+    EXPECT_EQ(press, 0) << "nothing holds a window here";
 }
 
 } // namespace

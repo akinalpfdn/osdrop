@@ -8,6 +8,8 @@ namespace {
 
 constexpr const wchar_t* kWindowClass = L"OsdropSharedWindows";
 constexpr UINT kRunPosted = WM_APP + 1;
+constexpr std::uint8_t kButtonDown = 1;
+constexpr std::int32_t kCoordScale = 16; // the protocol's 1/16 pixel
 
 } // namespace
 
@@ -21,8 +23,9 @@ WindowHost::~WindowHost() {
     }
 }
 
-void WindowHost::start(win::WindowOwnerLink& link) {
+void WindowHost::start(win::WindowOwnerLink& link, Button button) {
     link_ = &link;
+    button_ = std::move(button);
     thread_ = std::thread([this] { run(); });
 }
 
@@ -42,13 +45,13 @@ void WindowHost::stop() {
 // --- Core's thread -------------------------------------------------------------------------------
 
 void WindowHost::opened(const win::ShownWindow& window, const win::ShownLook& look,
-                        const std::string& app_name) {
+                        const std::string& app_name, std::optional<std::uint16_t> grab) {
     const auto feed = std::make_shared<Feed>();
     {
         const std::scoped_lock lock(mutex_);
         feeds_[window] = feed;
     }
-    post([this, window, look, app_name, feed] { open(window, look, app_name, feed); });
+    post([this, window, look, app_name, grab, feed] { open(window, look, app_name, grab, feed); });
 }
 
 void WindowHost::updated(const win::ShownWindow& window, const win::ShownLook& look) {
@@ -61,6 +64,16 @@ void WindowHost::updated(const win::ShownWindow& window, const win::ShownLook& l
 
 void WindowHost::closed(const win::ShownWindow& window) {
     post([this, window] { close(window); });
+}
+
+void WindowHost::taken(const win::ShownWindow& window) {
+    post([this, window] {
+        if (const auto entry = windows_.find(window); entry != windows_.end()) {
+            // Closing the window ends its move, so the release cannot snap it to the edge.
+            give_back(window, OSDROP_WINDOW_DRAGGED, entry->second.window->grab());
+        }
+        button_.release();
+    });
 }
 
 void WindowHost::cursor(const win::ShownWindow& window, osdrop_cursor_kind kind) {
@@ -169,7 +182,8 @@ void WindowHost::run_posted() {
 }
 
 void WindowHost::open(const win::ShownWindow& window, const win::ShownLook& look,
-                      const std::string& app_name, const std::shared_ptr<Feed>& feed) {
+                      const std::string& app_name, std::optional<std::uint16_t> grab,
+                      const std::shared_ptr<Feed>& feed) {
     // Both leave work instead of closing at once: the window or its picture is still in the call.
     PictureWindow::Listener listener{
         .closed =
@@ -182,11 +196,19 @@ void WindowHost::open(const win::ShownWindow& window, const win::ShownLook& look
                     log_("A shared window went back: this PC cannot decode or draw its picture");
                     give_back(window, OSDROP_WINDOW_RETURN_FAILED);
                 });
+            },
+        .moving =
+            [this, window](bool moving) {
+                if (moving) {
+                    link_->window_drag_started(window);
+                } else {
+                    link_->window_drag_stopped();
+                }
             }};
     Entry& entry = windows_[window];
     entry.feed = feed;
     entry.window =
-        std::make_unique<PictureWindow>(window, look, app_name, *link_, std::move(listener));
+        std::make_unique<PictureWindow>(window, look, app_name, grab, *link_, std::move(listener));
     if (entry.window->picture() == nullptr) {
         log_("A shared window went back: Windows refused its window");
         give_back(window, OSDROP_WINDOW_RETURN_FAILED);
@@ -200,6 +222,21 @@ void WindowHost::open(const win::ShownWindow& window, const win::ShownLook& look
     }
     if (missed) {
         link_->request_window_keyframe(window);
+    }
+    if (const auto at = entry.window->held_at()) {
+        hold(*at);
+    }
+}
+
+void WindowHost::hold(POINT at) {
+    osdrop_input press{};
+    press.kind = OSDROP_INPUT_BUTTON;
+    press.x = at.x * kCoordScale;
+    press.y = at.y * kCoordScale;
+    press.action = kButtonDown;
+    press.click_count = 1;
+    if (link_->window_placed(press.x, press.y)) {
+        button_.press(press);
     }
 }
 
@@ -221,11 +258,12 @@ void WindowHost::close(const win::ShownWindow& window) {
     windows_.erase(entry);
 }
 
-void WindowHost::give_back(const win::ShownWindow& window, osdrop_window_return_reason reason) {
+void WindowHost::give_back(const win::ShownWindow& window, osdrop_window_return_reason reason,
+                           std::uint16_t grab) {
     if (!windows_.contains(window)) {
         return; // its owner closed it meanwhile
     }
-    link_->return_window(window, reason);
+    link_->return_window(window, reason, grab);
     close(window);
 }
 

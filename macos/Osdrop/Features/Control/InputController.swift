@@ -55,6 +55,9 @@ final class InputController {
     /// The event tap runs: a member is connected and macOS allows it (Accessibility).
     private(set) var isWatching = false
 
+    /// The computer the cursor went to refused it.
+    @ObservationIgnored var onRefused: (() -> Void)?
+
     @ObservationIgnored private let mesh: any ControlDriving
     @ObservationIgnored private let services: InputServices
     @ObservationIgnored private let capture: any InputCapturing
@@ -201,6 +204,13 @@ final class InputController {
         notice = nil
     }
 
+    /// Lets go of the window the left button moves, at `point`: this Mac's own hand holds the
+    /// button while its input is captured, or core left it down as the other computer's control
+    /// ended.
+    func endWindowMove(at point: CGPoint) async {
+        await injector.endWindowMove(at: point, returningTo: services.cursorLocation())
+    }
+
     // MARK: - Watching this Mac's input
 
     private func watchIfNeeded() {
@@ -297,7 +307,9 @@ final class InputController {
             capsLockReported = capsLock
             capturingFor = nil
             switch reason {
-            case .refused(let refusal): notice = .refused(name: nameOf(device), refusal)
+            case .refused(let refusal):
+                notice = .refused(name: nameOf(device), refusal)
+                onRefused?()
             case .peerLost: notice = .lost(name: nameOf(device))
             case .returned, .hotkey, .inputLost, .takeover: break
             }

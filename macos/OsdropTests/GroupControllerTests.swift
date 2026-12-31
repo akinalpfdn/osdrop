@@ -357,7 +357,11 @@ final class FakeMesh: MeshDriving, @unchecked Sendable {
     let listenPort = FakeMesh.port
 
     // Windows are not driven here.
-    func shareWindow(_ look: WindowLook, appName: String, with device: DeviceID) async throws(CoreError) -> UInt32 { 1 }
+    func windowDragStarted() {}
+    func windowDragStopped() {}
+    func shareWindow(
+        _ look: WindowLook, appName: String, grab: Int?, with device: DeviceID
+    ) async throws(CoreError) -> UInt32 { 1 }
     let windowEvents = AsyncStream<WindowEvent> { _ in }
     func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) async throws(CoreError) {}
     func updateWindow(_ id: UInt32, _ look: WindowLook) async throws(CoreError) {}

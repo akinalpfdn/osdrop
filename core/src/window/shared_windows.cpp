@@ -127,7 +127,8 @@ void SharedWindows::send_message(const DeviceId& device, protocol::ControlMessag
 
 Expected<std::uint32_t, Error> SharedWindows::share(const DeviceId& device,
                                                     const protocol::WindowLook& look,
-                                                    const std::string& app_name) {
+                                                    const std::string& app_name,
+                                                    std::optional<std::uint16_t> grab) {
     using Result = Expected<std::uint32_t, Error>;
     const auto peer = peers_.find(device);
     if (mesh_ == nullptr || peer == peers_.end()) {
@@ -142,7 +143,8 @@ Expected<std::uint32_t, Error> SharedWindows::share(const DeviceId& device,
     if (shared_.size() >= tunables_.max_shared) {
         return Result::failure(Error::PeerBusy);
     }
-    protocol::WindowOpen open{.window_id = last_window_id_ + 1, .look = look, .app_name = app_name};
+    protocol::WindowOpen open{
+        .window_id = last_window_id_ + 1, .grab = grab, .look = look, .app_name = app_name};
     if (const auto encoded = protocol::encode_control(open); !encoded) {
         return Result::failure(encoded.error());
     }
@@ -286,7 +288,7 @@ void SharedWindows::receive_return(const DeviceId& device, const protocol::Windo
     }
     end_presence(returned.window_id, *window);
     shared_.erase(returned.window_id);
-    observer_.on_window_returned(returned.window_id, returned.reason);
+    observer_.on_window_returned(returned.window_id, returned.reason, returned.grab);
 }
 
 void SharedWindows::receive_keyframe_request(const DeviceId& device, std::uint32_t window_id) {
@@ -323,7 +325,7 @@ void SharedWindows::end_shared(const DeviceId& device, std::optional<WindowRetur
     }
     for (const std::uint32_t window_id : ended) {
         shared_.erase(window_id);
-        observer_.on_window_returned(window_id, reason);
+        observer_.on_window_returned(window_id, reason, 0);
     }
 }
 
@@ -592,11 +594,17 @@ Status<Error> SharedWindows::resize(const ShownWindowId& id, std::uint16_t width
     return Status<Error>::ok();
 }
 
-Status<Error> SharedWindows::return_window(const ShownWindowId& id, WindowReturnReason reason) {
-    if (shown_.erase(id) == 0) {
+Status<Error> SharedWindows::return_window(const ShownWindowId& id, WindowReturnReason reason,
+                                           std::uint16_t grab) {
+    if (!shown_.contains(id)) {
         return Status<Error>::failure(Error::NotFound);
     }
-    send_message(id.owner, protocol::WindowReturn{.window_id = id.window_id, .reason = reason});
+    const protocol::WindowReturn message{.window_id = id.window_id, .reason = reason, .grab = grab};
+    if (const auto encoded = protocol::encode_control(message); !encoded) {
+        return Status<Error>::failure(encoded.error());
+    }
+    shown_.erase(id);
+    send_message(id.owner, message);
     return Status<Error>::ok();
 }
 
@@ -615,7 +623,8 @@ void SharedWindows::receive_open(const DeviceId& device, const protocol::WindowO
         return; // an owner never opens an ID twice
     }
     const auto refuse = [&](WindowReturnReason reason) {
-        send_message(device, protocol::WindowReturn{.window_id = open.window_id, .reason = reason});
+        send_message(device, protocol::WindowReturn{
+                                 .window_id = open.window_id, .reason = reason, .grab = 0});
     };
     if (!window_sources_.contains(device)) {
         refuse(WindowReturnReason::NotPermitted);
@@ -629,7 +638,7 @@ void SharedWindows::receive_open(const DeviceId& device, const protocol::WindowO
     if (const auto peer = peers_.find(device); peer != peers_.end()) {
         window->second->set_rtt(peer->second.rtt);
     }
-    observer_.on_window_opened(id, open.look, open.app_name);
+    observer_.on_window_opened(id, open.look, open.app_name, open.grab);
 }
 
 void SharedWindows::receive_update(const DeviceId& device, const protocol::WindowUpdate& update) {

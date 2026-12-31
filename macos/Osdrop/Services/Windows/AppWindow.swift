@@ -18,6 +18,8 @@ protocol AppWindow: AnyObject {
     /// Moves and resizes the window; false when the app refused to move it. An app may keep another
     /// size (its own minimum, or steps of a character).
     func setFrame(_ frame: CGRect) -> Bool
+    /// Moves the window without resizing it, quickly enough to follow the cursor.
+    func move(to origin: CGPoint) -> Bool
     /// Brings the window in front, with its app.
     func raise()
     /// Calls `changed` until `stopFollowing`.

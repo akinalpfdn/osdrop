@@ -960,3 +960,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** Text is too soft in a window that is not shown pixel for pixel, or apps with their own cursors turn out to matter.
 
 ---
+
+## 2026-12-31 — A window dragged across an edge is handed over, not carried
+**Chosen:** Every crossing with a window ends its move on one side and starts one on the other. The edges, the push and the probe are those of file drags; three small messages say that a window is moved, that it was taken and that a button holds one on its way. The PC presses the real left button on the window's title bar once it is there. The Mac moves a returning window through Accessibility instead of pressing. A dragged window opens on the PC at once, black until its picture comes.
+**Alternatives:** Treating the window as an item of a file drag, with a parked drag and an outcome; pressing the title bar on the Mac as well; opening the window only with its picture.
+**Why:** A window exists on one computer at a time, so there is nothing to park or to cancel, and a lost computer already sends windows home. On the PC the title bar is Osdrop's own, and the system's move loop brings snapping. On the Mac the title bar is the app's: a press may land on a tab and tear it off. A display takes about 1.3 s to be ready, too long for a cursor that carries nothing visible.
+**Trade-offs:** A returning window follows the cursor at 60 steps a second through its app, which a slow app shows. A shared window cannot go straight to a third computer (Phase 27). A window returns at the size it had on the Mac, not at the one it was given on the PC.
+**Revisit if:** The black second is disturbing (a still picture could be sent first), or the way back looks jerky.
+
+---

@@ -163,12 +163,15 @@ final class CGEventInjector: InputInjecting {
         }
     }
 
+    func moveDrag(to point: CGPoint) {
+        let delta = CGVector(dx: point.x - cursorLocation.x, dy: point.y - cursorLocation.y)
+        cursorLocation = point
+        post(factory.pointerMove(to: point, delta: delta, heldButton: .left, flags: flags))
+    }
+
     func releaseDrag(at point: CGPoint) {
-        for location in [CGPoint(x: point.x + 1, y: point.y), point] {
-            let delta = CGVector(dx: location.x - cursorLocation.x, dy: location.y - cursorLocation.y)
-            cursorLocation = location
-            post(factory.pointerMove(to: location, delta: delta, heldButton: .left, flags: flags))
-        }
+        moveDrag(to: CGPoint(x: point.x + 1, y: point.y))
+        moveDrag(to: point)
         heldButtons.removeAll { $0 == .left }
         post(factory.button(.left, isDown: false, at: point, clickCount: 1, flags: flags))
     }

@@ -334,6 +334,17 @@ public:
             drag->parking(park);
         }
     }
+    /// From the window host's thread: the button that holds a window dragged across.
+    void press_window(const osdrop_input& press) {
+        if (osdrop::engine::InputBridge* bridge = input_.load()) {
+            bridge->press_for_drag(press);
+        }
+    }
+    void release_window() {
+        if (osdrop::engine::InputBridge* bridge = input_.load()) {
+            bridge->release_drag();
+        }
+    }
     /// From the input bridge's threads: a drag that came home could not be pressed here.
     void drag_unpressed() {
         if (DragBridge* drag = drag_.load()) {
@@ -559,11 +570,14 @@ osdrop_result osdrop_engine_create(const osdrop_engine_config* config,
         return group.error();
     }
     engine->group = std::move(group.value());
-    engine->windows.start(*engine->group);
+    CallbackEvents* events = &engine->events;
+    engine->windows.start(
+        *engine->group,
+        {.press = [events](const osdrop_input& press) { events->press_window(press); },
+         .release = [events] { events->release_window(); }});
     if (engine->group->set_input_settings(config->input) != OSDROP_OK) {
         engine->events.log(OSDROP_LOG_WARNING, "The stored input settings were refused");
     }
-    CallbackEvents* events = &engine->events;
     engine->loopback = std::make_unique<osdrop::engine::drag::Loopback>(
         [events](const char* message) { events->log(OSDROP_LOG_INFO, message); });
     engine->input = std::make_unique<osdrop::engine::InputBridge>(

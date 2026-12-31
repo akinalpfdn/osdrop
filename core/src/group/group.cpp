@@ -473,6 +473,8 @@ bool Group::admits(const DeviceId& device, const protocol::ControlMessage& messa
             [&](const protocol::WindowButton& /*m*/) { return permissions.control; },
             [&](const protocol::WindowScroll& /*m*/) { return permissions.control; },
             [&](const protocol::WindowResize& /*m*/) { return permissions.control; },
+            [&](const protocol::WindowDragTaken& /*m*/) { return permissions.control; },
+            [&](const protocol::WindowDragHeld& /*m*/) { return permissions.control; },
             [&](const protocol::DragOffer& m) {
                 // A forwarded offer brings files from its source, which may be a third member.
                 const bool source_sends =

@@ -31,6 +31,10 @@ final class FakeWindow: AppWindow {
                 height: min(max(frame.height, smallest.height), largest.height)))
         return true
     }
+    func move(to origin: CGPoint) -> Bool {
+        frame?.origin = origin
+        return !refusesToMove
+    }
     func raise() { raises += 1 }
     func follow(_ changed: @escaping @MainActor (AppWindowChange) -> Void) { self.changed = changed }
     func stopFollowing() { changed = nil }
@@ -172,7 +176,9 @@ struct FakeEncoders: VideoEncoderMaking {
 
 final class FakeWindowMesh: WindowDriving, @unchecked Sendable {
     enum Call: Equatable {
-        case share(WindowLook, appName: String, DeviceID)
+        case share(WindowLook, appName: String, grab: Int?, DeviceID)
+        case dragStarted
+        case dragStopped
         case update(UInt32, WindowLook)
         case close(UInt32, WindowCloseReason)
     }
@@ -205,9 +211,13 @@ final class FakeWindowMesh: WindowDriving, @unchecked Sendable {
         lock.withLock { beforeReturning = work }
     }
 
-    func shareWindow(_ look: WindowLook, appName: String, with device: DeviceID) async throws(CoreError) -> UInt32 {
+    func windowDragStarted() { lock.withLock { recorded.append(.dragStarted) } }
+    func windowDragStopped() { lock.withLock { recorded.append(.dragStopped) } }
+    func shareWindow(
+        _ look: WindowLook, appName: String, grab: Int?, with device: DeviceID
+    ) async throws(CoreError) -> UInt32 {
         let (id, error, work) = lock.withLock {
-            recorded.append(.share(look, appName: appName, device))
+            recorded.append(.share(look, appName: appName, grab: grab, device))
             lastID += 1
             return (lastID, self.error, beforeReturning)
         }
@@ -246,9 +256,28 @@ final class WindowInputFixture {
     let localInput = FakeLocalInput()
     let cursorKinds = FakeCursorKinds()
     var now = ContinuousClock.now
+    /// Where this Mac's cursor is.
+    var cursor = WindowInputFixture.home
     private(set) lazy var input = WindowInput(
-        injector: injector, capsLock: capsLock, localInput: localInput, cursorLocation: { Self.home },
+        injector: injector, capsLock: capsLock, localInput: localInput, cursorLocation: { [unowned self] in cursor },
         now: { [unowned self] in now })
+}
+
+/// Moves of windows that tests make up.
+@MainActor
+final class FakeDragWatcher: WindowDragWatching {
+    static let moved = MovedWindow(id: 7, process: 1, original: FakeWindow.original, grab: 0.25)
+    var onChange: ((Bool) -> Void)?
+    private(set) var current: MovedWindow?
+    private(set) var isRunning = false
+    var window: FakeWindow? = FakeWindow()
+    func start() { isRunning = true }
+    func stop() { isRunning = false }
+    func window(of moved: MovedWindow) -> (any AppWindow)? { window }
+    func move(_ moved: MovedWindow?) {
+        current = moved
+        onChange?(moved != nil)
+    }
 }
 
 extension WindowServices {
@@ -256,11 +285,14 @@ extension WindowServices {
     static func fake(
         finder: FakeWindowFinder = FakeWindowFinder(), staging: FakeStaging = FakeStaging(),
         permission: FakeRecordingPermission = FakeRecordingPermission(), trusted: Bool = true,
-        captures: FakeCaptures = FakeCaptures(), input: WindowInputFixture = WindowInputFixture()
+        captures: FakeCaptures = FakeCaptures(), input: WindowInputFixture = WindowInputFixture(),
+        drags: FakeDragWatcher = FakeDragWatcher()
     ) -> WindowServices {
         WindowServices(
             makeFinder: { finder }, makeStaging: { staging }, makePermission: { permission }, isTrusted: { trusted },
             displays: { [CGRect(x: 0, y: 0, width: 1470, height: 956)] }, captures: captures,
-            encoders: FakeEncoders(), makeInput: { input.input }, makeCursorKinds: { input.cursorKinds })
+            encoders: FakeEncoders(), makeInput: { input.input }, makeCursorKinds: { input.cursorKinds },
+            drags: WindowDragServices(
+                makeWatcher: { drags }, cursorLocation: { input.cursor }, settle: .zero))
     }
 }

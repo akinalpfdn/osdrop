@@ -212,8 +212,20 @@ actor CoreMesh: MeshDriving {
         }
     }
 
-    func shareWindow(_ look: WindowLook, appName: String, with device: DeviceID) throws(CoreError) -> UInt32 {
-        try mesh.shareWindow(look, appName: appName, with: device)
+    func shareWindow(
+        _ look: WindowLook, appName: String, grab: Int?, with device: DeviceID
+    ) throws(CoreError)
+        -> UInt32
+    {
+        try mesh.shareWindow(look, appName: appName, grab: grab, with: device)
+    }
+
+    nonisolated func windowDragStarted() {
+        report { () throws(CoreError) in try mesh.windowDragStarted() }
+    }
+
+    nonisolated func windowDragStopped() {
+        report { () throws(CoreError) in try mesh.windowDragStopped() }
     }
 
     func updateWindow(_ id: UInt32, _ look: WindowLook) throws(CoreError) { try mesh.updateWindow(id, look) }

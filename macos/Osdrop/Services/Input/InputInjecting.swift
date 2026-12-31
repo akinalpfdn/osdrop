@@ -33,6 +33,19 @@ protocol InputInjecting: AnyObject {
     /// Ends a drag that waits at `point` with the left button down, whoever pressed it: a small
     /// dragged movement there, so the drop target under it is entered, then the release.
     func releaseDrag(at point: CGPoint)
+    /// Moves what the left button drags to `point`, whoever pressed it; `releaseDrag` ends it.
+    func moveDrag(to point: CGPoint)
+}
+
+extension InputInjecting {
+    /// Lets go of the window the left button moves, at `point`, after macOS stopped offering to tile
+    /// it at the edge it was held at; the cursor then goes to `cursor`.
+    func endWindowMove(at point: CGPoint, returningTo cursor: CGPoint) async {
+        moveDrag(to: point)
+        try? await Task.sleep(for: Tunables.Windows.tilingSettle)  // cancelled or not, it is released
+        releaseDrag(at: point)
+        moveCursor(to: cursor)
+    }
 }
 
 /// Posts events into the system. Separate from building them so tests can observe the events.

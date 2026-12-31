@@ -108,7 +108,9 @@ final class GroupController {
     /// This Mac's windows on other computers.
     private(set) var windows: WindowSharingController?
     /// Connected members that show this Mac's windows.
-    private(set) var windowViewers: Set<DeviceID> = []
+    private(set) var windowViewers: Set<DeviceID> = [] {
+        didSet { windows?.setViewers(!windowViewers.isEmpty) }
+    }
     /// Every member's monitors and placement, for the arrangement editor.
     private(set) var arrangement: [LayoutComputer] = []
 
@@ -160,10 +162,14 @@ final class GroupController {
         startClipboard(mesh)
         startTransfers(mesh)
         startInput(mesh)
-        let windows = WindowSharingController(mesh: mesh, services: services.windows) { [weak self] device in
+        let windows = WindowSharingController(
+            mesh: mesh, services: services.windows,
+            releaseMove: { [weak input] point in await input?.endWindowMove(at: point) }
+        ) { [weak self] device in
             self?.name(of: device) ?? String(localized: "clipboard.otherComputer")
         }
         self.windows = windows
+        input?.onRefused = { [weak windows] in windows?.cursorRefused() }
         windows.start()
         deviceID = mesh.deviceID
         listenPort = mesh.listenPort

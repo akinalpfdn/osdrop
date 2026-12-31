@@ -24,6 +24,7 @@ struct WindowSharingTests {
             services: .fake(
                 finder: finder, staging: staging, permission: permission, trusted: trusted, captures: captures,
                 input: input),
+            releaseMove: { _ in },
             nameOf: { _ in "PC" })
     }
 
@@ -51,7 +52,7 @@ struct WindowSharingTests {
         #expect(controller.windows.map(\.title) == ["main.swift"])
         #expect(window.frame == CGRect(x: 1470, y: 981, width: 900, height: 600))
         let look = WindowLook(pixelWidth: 1800, pixelHeight: 1260, scalePercent: 200, title: "main.swift")
-        #expect(mesh.calls == [.share(look, appName: "Editor", pc)])
+        #expect(mesh.calls == [.share(look, appName: "Editor", grab: nil, pc)])
         #expect(captures.configurations.first?.displayID == 101)
         #expect(captures.configurations.first?.width == 1800)
 
@@ -372,8 +373,10 @@ struct WindowSharingTests {
         await controller.send(to: pc)
         controller.handle(.presence(1, hovered: true, keyboard: false))
         let move = WindowEvent.input(1, .pointer(position: CoordPoint(x: 0, y: 0), delta: CoordPoint(x: 0, y: 0)))
+        input.cursor = CGPoint(x: 1_500, y: 1_000)  // on the window's display
         input.localInput.used?()
         #expect(input.injector.calls == [.releaseAll, .place(WindowInputFixture.home)])
+        input.cursor = CGPoint(x: 340, y: 260)
         controller.handle(move)
         input.now += .milliseconds(900)
         input.localInput.used?()
@@ -383,6 +386,18 @@ struct WindowSharingTests {
         input.now += .milliseconds(200)
         controller.handle(move)
         #expect(input.injector.calls.last == .move(CGPoint(x: 1_470, y: 951)))
+        controller.handle(.presence(1, hovered: false, keyboard: false))
+        #expect(input.injector.calls.last == .place(CGPoint(x: 340, y: 260)), "where its user left it")
+    }
+
+    @Test("A cursor that is not on the window's display stays where its user moves it")
+    func localCursorStays() async throws {
+        let controller = makeController()
+        await controller.send(to: pc)
+        controller.handle(.presence(1, hovered: false, keyboard: true))
+        input.cursor = CGPoint(x: 1_469, y: 500)  // it came home from the other computer
+        input.localInput.used?()
+        #expect(input.injector.calls == [.releaseAll])
     }
 
     @Test("Positions outside the picture stay on its display")

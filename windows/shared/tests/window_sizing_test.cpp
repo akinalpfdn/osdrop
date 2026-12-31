@@ -63,4 +63,18 @@ TEST_F(WindowSizingTest, StaysWithinWhatTheProtocolCarries) {
     EXPECT_EQ(sizing.resized({.width = 20000, .height = 5}, 96), (PixelSize{8192, 5}));
 }
 
+TEST(WindowSizing, AHeldWindowIsGrabbedBesideItsIconAndButtons) {
+    using osdrop::win::grab_of;
+    using osdrop::win::held_at;
+    EXPECT_EQ(held_at(1000, 400, 96), 400);
+    EXPECT_EQ(held_at(1000, 0, 96), 48) << "the icon opens a menu";
+    EXPECT_EQ(held_at(1000, 1000, 96), 840) << "the buttons close and resize";
+    EXPECT_EQ(held_at(1000, 1000, 192), 680) << "they are larger on a scaled monitor";
+    EXPECT_EQ(held_at(100, 900, 96), 48);
+    EXPECT_EQ(grab_of(250, 1000), 250);
+    EXPECT_EQ(grab_of(-5, 1000), 0);
+    EXPECT_EQ(grab_of(1200, 1000), 1000);
+    EXPECT_EQ(grab_of(5, 0), 0);
+}
+
 } // namespace

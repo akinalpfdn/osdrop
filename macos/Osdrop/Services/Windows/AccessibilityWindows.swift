@@ -53,14 +53,35 @@ final class AccessibilityWindow: AppWindow {
     nonisolated(unsafe) private var termination: NSObjectProtocol?
 
     /// Nil when the app has no focused window or does not answer.
-    init?(focusedWindowOf app: NSRunningApplication) {
-        let application = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, Tunables.Windows.accessibilityTimeout)
-        guard let window = Self.elementValue(of: application, kAXFocusedWindowAttribute) else { return nil }
+    convenience init?(focusedWindowOf app: NSRunningApplication) {
+        guard let window = Self.elementValue(of: Self.application(app), kAXFocusedWindowAttribute) else { return nil }
+        self.init(window, of: app)
+    }
+
+    /// The app's window at `frame`, as the window server reports it; nil when there is none or the
+    /// app does not answer. The window server's own IDs do not lead to Accessibility elements.
+    convenience init?(of app: NSRunningApplication, at frame: CGRect) {
+        let windows = Self.value(of: Self.application(app), kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let match = windows.first { window in
+            guard let place = Self.frame(of: window) else { return false }
+            return abs(place.minX - frame.minX) < 1 && abs(place.minY - frame.minY) < 1
+                && abs(place.width - frame.width) < 1 && abs(place.height - frame.height) < 1
+        }
+        guard let match else { return nil }
+        self.init(match, of: app)
+    }
+
+    private init(_ window: AXUIElement, of app: NSRunningApplication) {
         AXUIElementSetMessagingTimeout(window, Tunables.Windows.accessibilityTimeout)
         self.app = app
         element = window
         appName = app.localizedName ?? ""
+    }
+
+    private static func application(_ app: NSRunningApplication) -> AXUIElement {
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, Tunables.Windows.accessibilityTimeout)
+        return application
     }
 
     deinit {
@@ -71,7 +92,9 @@ final class AccessibilityWindow: AppWindow {
 
     var isFullScreen: Bool { Self.value(of: element, Self.fullScreenAttribute) as? Bool ?? false }
 
-    var frame: CGRect? {
+    var frame: CGRect? { Self.frame(of: element) }
+
+    private static func frame(of element: AXUIElement) -> CGRect? {
         var origin = CGPoint.zero
         var size = CGSize.zero
         guard let position = Self.axValue(of: element, kAXPositionAttribute),
@@ -89,6 +112,8 @@ final class AccessibilityWindow: AppWindow {
         _ = set(size: frame.size)
         return moved
     }
+
+    func move(to origin: CGPoint) -> Bool { set(position: origin) }
 
     func raise() {
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)

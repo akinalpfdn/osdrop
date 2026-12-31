@@ -11,6 +11,13 @@
 
 namespace osdrop::win {
 
+/// How far from a window's left edge, in pixels, its title bar goes under the cursor: at `grab`
+/// thousandths of its width, but beside the window's icon and its buttons, where a press does
+/// something else.
+[[nodiscard]] std::int32_t held_at(std::int32_t width, std::uint16_t grab, std::uint32_t dpi);
+/// The other way round, for a window held `offset` pixels from its left edge.
+[[nodiscard]] std::uint16_t grab_of(std::int32_t offset, std::int32_t width);
+
 class WindowSizing {
 public:
     WindowSizing(PixelSize picture, std::uint32_t scale_percent)

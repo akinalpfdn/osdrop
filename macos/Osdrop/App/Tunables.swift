@@ -163,6 +163,17 @@ enum Tunables {
         /// 640×750, 700×510, 700×686 and 800×510 are not.
         static let smallestDisplay = DisplaySize(width: 800, height: 600)
         static let narrowestDisplay = DisplaySize(width: 640, height: 1010)
+        /// A window dragged to another computer is let go this far (points) from the screen's edges,
+        /// for this long after it got there: at an edge macOS offers to tile it and does so on the
+        /// release.
+        static let tilingDistance = 60.0
+        static let tilingSettle: Duration = .milliseconds(60)
+        /// After the button is released, before a moved window's place is read.
+        static let moveSettle: Duration = .milliseconds(100)
+        /// A window dragged back is held this far (points) below its top.
+        static let titleBarGrab = 14.0
+        /// How often a window dragged back follows the cursor.
+        static let followInterval: Duration = .milliseconds(16)
     }
 
     enum VirtualDisplay {

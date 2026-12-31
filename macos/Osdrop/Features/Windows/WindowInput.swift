@@ -23,6 +23,8 @@ final class WindowInput {
     private let now: () -> ContinuousClock.Instant
     /// Where the cursor goes back to, while it is borrowed.
     private var home: CGPoint?
+    /// The display of the window in use.
+    private var stage = CGRect.null
     private var localUntil: ContinuousClock.Instant?
 
     init(
@@ -44,6 +46,7 @@ final class WindowInput {
             end()
             return
         }
+        stage = target.frame
         if home == nil {
             home = cursorLocation()
             localInput.start { [weak self] in self?.usedLocally() }
@@ -77,12 +80,13 @@ final class WindowInput {
         }
     }
 
-    /// Releases everything and gives the cursor back; also when the window goes.
-    func end() {
+    /// Releases everything and gives the cursor back; also when the window goes. `keepingCursor`
+    /// after the cursor came to this Mac by itself, with the window it dragged back.
+    func end(keepingCursor: Bool = false) {
         guard let home else { return }
         localInput.stop()
         injector.releaseAll()
-        if !isPaused {
+        if !isPaused, !keepingCursor {
             injector.placeCursor(at: home)
         }
         self.home = nil
@@ -96,9 +100,12 @@ final class WindowInput {
         if !isPaused {
             Log.windows.info("This Mac's own input took over from a shared window")
             injector.releaseAll()
+        }
+        let cursor = cursorLocation()
+        if stage.contains(cursor) {
             injector.placeCursor(at: home)
         } else {
-            self.home = cursorLocation()  // the user moved on: it comes back to where they left it
+            self.home = cursor  // the user has it: it comes back to where they left it
         }
         localUntil = now() + Tunables.Windows.localInputPause
     }

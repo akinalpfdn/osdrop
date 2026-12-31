@@ -45,6 +45,7 @@ final class FakeInjector: InputInjecting {
         case releaseHere([HIDKey])
         case place(CGPoint)
         case releaseDrag(CGPoint)
+        case moveDrag(CGPoint)
     }
 
     private(set) var calls: [Call] = []
@@ -73,6 +74,11 @@ final class FakeInjector: InputInjecting {
     func placeCursor(at point: CGPoint) {
         cursorLocation = point
         calls.append(.place(point))
+    }
+
+    func moveDrag(to point: CGPoint) {
+        cursorLocation = point
+        calls.append(.moveDrag(point))
     }
 
     func releaseDrag(at point: CGPoint) {

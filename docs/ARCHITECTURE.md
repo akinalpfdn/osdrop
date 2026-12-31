@@ -279,6 +279,23 @@ back. Only the Windows engine announces the feature so far.
   cubic otherwise. A lost graphics device is made again; a PC that cannot decode gives the window
   back. Core's thread hands frames straight to it, so a window being moved does not hold them up.
 
+### Windows dragged across
+
+A window dragged by its title bar uses the crossing of file drags in `Control`
+(`control_window_drag.cpp`), but nothing is carried: each crossing is a handover (docs/PROTOCOL.md,
+"Window drags"). `Control` tells the platform that a window was taken (end its move, send it) and,
+on the other side, that a button holds a window on its way.
+
+- **Mac.** `WindowServerDragWatcher` looks at the window under each press and reports it once it
+  changes its place and keeps its size (`WindowMoveDetector`). `WindowDragController` lets a taken
+  window go away from the edge, so macOS does not tile it, and hands it to `WindowSharingController`,
+  which opens it on the other computer before its display is ready. A window dragged back is moved
+  through Accessibility while the button is held; no app sees a press, because a tab or a button may
+  be under the cursor.
+- **PC.** `PictureWindow` opens with its title bar under the cursor, and `WindowHost` asks core to
+  press the left button there. Windows' own move loop then holds it, so snapping works as for any
+  window. `WM_MOVING` reports a move; a taken window is closed, which ends the loop.
+
 ## Android app
 
 Built in Phase 20 (`android/`). The phone is a files-only member: its Hello announces file

@@ -58,6 +58,8 @@ inline constexpr std::uint32_t kMaxFragmentsPerFrame = 4096;
 inline constexpr std::size_t kMaxNackRanges = 32;
 inline constexpr std::uint16_t kMinWindowPixels = 2;
 inline constexpr std::uint16_t kMaxWindowPixels = 8192;
+/// Where a dragged window is held, in thousandths of its width.
+inline constexpr std::uint16_t kMaxWindowGrab = 1000;
 inline constexpr std::uint16_t kMinScalePercent = 100;
 inline constexpr std::uint16_t kMaxScalePercent = 500;
 inline constexpr std::size_t kMaxTitleBytes = 255;
