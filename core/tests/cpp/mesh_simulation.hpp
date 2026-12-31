@@ -213,6 +213,12 @@ public:
     void on_window_input(std::uint32_t /*window_id*/, const control::Injection& input) override {
         inputs.push_back(input);
     }
+    void on_window_resize(std::uint32_t window_id, std::uint16_t width,
+                          std::uint16_t height) override {
+        resizes.push_back({.window_id = window_id, .width = width, .height = height});
+    }
+    std::vector<protocol::WindowResize> resizes;
+    int updates = 0;
     void on_window_cursor(const window::ShownWindowId& /*id*/, protocol::CursorKind kind) override {
         cursors.push_back(kind);
     }
@@ -222,6 +228,7 @@ public:
     }
     void on_window_updated(const window::ShownWindowId& id,
                            const protocol::WindowLook& look) override {
+        ++updates;
         shown.at(id).look = look;
     }
     void on_window_closed(const window::ShownWindowId& id,

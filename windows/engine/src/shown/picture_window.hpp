@@ -7,6 +7,7 @@
 #include "video/picture_thread.hpp"
 
 #include <osdrop/win/shown_windows.hpp>
+#include <osdrop/win/window_sizing.hpp>
 #include <osdrop/win/window_view.hpp>
 
 #include <windows.h>
@@ -53,16 +54,26 @@ private:
     [[nodiscard]] bool create(const win::ShownLook& look);
     void set_title(const std::string& title);
     void resized(win::PixelSize client);
+    /// The user is done giving the window a size: its owner hears of it.
+    void ask_for_size();
+    /// Takes the size of the picture, unless the window fills a place Windows gave it.
+    void follow_picture();
     void button(std::uint8_t button, bool down, LPARAM lparam);
     void wheel(win::Wheel wheel, LPARAM lparam);
     void key(WPARAM virtual_key, LPARAM lparam, bool down);
 
+    win::ShownWindow id_;
+    win::WindowOwnerLink* link_; ///< never null
     std::string app_name_;
     Listener listener_;
     win::WindowView view_;
+    win::WindowSizing sizing_;
     HCURSOR cursor_ = nullptr;
     HWND window_ = nullptr;
     bool tracks_leaving_ = false;
+    bool in_size_move_ = false;  ///< the user drags the window or its edge
+    bool following_ = false;     ///< the size changes because the picture's did
+    bool follows_later_ = false; ///< the picture's size changed while the user drags
     std::unique_ptr<video::PictureThread> picture_;
 };
 

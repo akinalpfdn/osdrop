@@ -88,6 +88,10 @@ public:
     /// Input for the window; positions are in 1/16 pixel of its picture. Every key and button
     /// that goes down comes up again, however the window ends.
     virtual void on_window_input(std::uint32_t window_id, const control::Injection& input) = 0;
+    /// The viewer's user gave the window another size, in points of the whole picture. Resize it as
+    /// far as its app allows and tell the viewer with update(), also when the size stays as it is.
+    virtual void on_window_resize(std::uint32_t window_id, std::uint16_t width,
+                                  std::uint16_t height) = 0;
 
     // --- Viewer ---
     virtual void on_window_opened(const ShownWindowId& id, const protocol::WindowLook& look,
@@ -144,6 +148,9 @@ public:
     /// keyboard; also when Caps Lock changes. `presence`'s window ID is not read.
     [[nodiscard]] Status<Error> set_presence(const ShownWindowId& id,
                                              protocol::WindowPresence presence);
+    /// The user gave a shown window this size, in points of the owner (1 to 8192 a side).
+    [[nodiscard]] Status<Error> resize(const ShownWindowId& id, std::uint16_t width,
+                                       std::uint16_t height);
     /// Input in a shown window, in 1/16 pixel of its picture. Caps Lock goes with set_presence;
     /// its key is ignored here.
     [[nodiscard]] Status<Error> input(const ShownWindowId& id, const control::Injection& input,

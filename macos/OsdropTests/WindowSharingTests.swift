@@ -158,6 +158,93 @@ struct WindowSharingTests {
         #expect(controller.windows[0].title.utf8.count == 254)
     }
 
+    // MARK: - Another size
+
+    private var lastLook: WindowLook? {
+        mesh.calls.reversed().lazy.compactMap { if case .update(_, let look) = $0 { look } else { nil } }.first
+    }
+
+    @Test("A size given on the other computer reaches the display, the window and the picture")
+    func takesAnotherSize() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        controller.handle(.resize(1, width: 960, height: 1009))
+        try await waitUntil { captures.captures.count == 2 }
+        #expect(captures.captures[0].isStopped)
+        #expect(window.frame?.size == CGSize(width: 960, height: 980), "even, without the menu bar")
+        #expect(captures.configurations[1].width == 1920)
+        #expect(captures.configurations[1].height == 2020)
+        try await waitUntil { lastLook != nil }
+        #expect(lastLook == WindowLook(pixelWidth: 1920, pixelHeight: 2020, scalePercent: 200, title: "main.swift"))
+
+        let buffer = try makeFrame(width: 64, height: 64, shade: 0)
+        captures.captures[1].send(.frame(CapturedFrame(pixelBuffer: buffer, presentationTime: .zero)))
+        #expect(mesh.frames.map(\.frame.isKeyframe) == [true], "the new size starts with a keyframe")
+        controller.bringBack(1)
+        expectWindowBack(window)
+    }
+
+    @Test("An app that keeps a size of its own decides", arguments: [(400, 300), (3000, 2000)])
+    func followsTheAppsLimits(width: Int, height: Int) async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        window.smallest = CGSize(width: 900, height: 650)
+        window.largest = CGSize(width: 1000, height: 780)
+        await controller.send(to: pc)
+        controller.handle(.resize(1, width: width, height: height))
+        try await waitUntil { lastLook != nil }
+        let size = try #require(window.frame?.size)
+        #expect(size == (width == 400 ? window.smallest : window.largest))
+        #expect(staging.stages[0].size == StageSize(window: size), "nothing is cut off or empty around it")
+        #expect(lastLook?.pixelWidth == UInt16(size.width * 2))
+    }
+
+    @Test("Of several sizes in a row the last one counts, and the same size changes nothing")
+    func takesTheLastSize() async throws {
+        let controller = makeController()
+        await controller.send(to: pc)
+        let stage = staging.stages[0]
+        controller.handle(.resize(1, width: 900, height: 630))
+        try await waitUntil { lastLook?.pixelWidth == 1800 }
+        #expect(stage.resizes == 0, "the answer comes, and the picture goes on")
+        #expect(!captures.captures[0].isStopped)
+        controller.handle(.resize(9, width: 700, height: 700))
+        for width in stride(from: 1000, through: 1200, by: 20) {
+            controller.handle(.resize(1, width: width, height: 800))
+        }
+        try await waitUntil { stage.size.points.width == 1200 && captures.captures.count == 2 }
+        #expect(stage.resizes == 1)
+        #expect(controller.notice == nil)
+    }
+
+    @Test("A window that goes back while its size changes stays back")
+    func goesBackWhileResizing() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        staging.stages[0].whileResizing = { controller.bringBack(1) }
+        staging.stages[0].resizeError = .displayDestroyed
+        controller.handle(.resize(1, width: 1000, height: 800))
+        try await waitUntil { staging.stages[0].resizes == 1 && controller.windows.isEmpty }
+        try await Task.sleep(for: .milliseconds(50))
+        expectWindowBack(window)
+        #expect(captures.captures.count == 1, "no picture of a display that is gone")
+        #expect(controller.notice == nil)
+    }
+
+    @Test("A display that takes no other size brings the window back and says so")
+    func resizeFails() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        staging.stages[0].resizeError = .settingsRejected
+        controller.handle(.resize(1, width: 1000, height: 800))
+        try await waitUntil { controller.notice == .failed }
+        expectWindowBack(window)
+        try await waitUntil { mesh.calls.contains(.close(1, .failed)) }
+    }
+
     @Test("A picture that fails brings the window back and says so")
     func pictureFails() async throws {
         let controller = makeController()
@@ -327,7 +414,14 @@ struct WindowStageTests {
         let large = StageSize(window: CGSize(width: 2560, height: 1400))
         #expect(large.scale == 1)
         #expect(large.pixels == DisplaySize(width: 2560, height: 1430))
-        #expect(StageSize(window: CGSize(width: 100, height: 50)).points == Tunables.Windows.smallestDisplay)
+        // Smaller ones macOS does not use as a desktop.
+        func points(_ width: Int, _ height: Int) -> DisplaySize {
+            StageSize(picture: CGSize(width: width, height: height)).points
+        }
+        #expect(points(100, 50) == DisplaySize(width: 800, height: 600))
+        #expect(points(640, 1008) == DisplaySize(width: 800, height: 1008))
+        #expect(points(640, 1010) == DisplaySize(width: 640, height: 1010))
+        #expect(points(300, 1200) == DisplaySize(width: 640, height: 1200))
         #expect(StageSize(window: CGSize(width: 9000, height: 9000)).pixels == Tunables.Windows.largestPicture)
     }
 

@@ -486,6 +486,12 @@ void GroupEngine::set_window_presence(const ShownWindow& window,
         osdrop_mesh_set_window_presence(mesh_, window.owner.data(), window.id, &presence));
 }
 
+void GroupEngine::resize_window(const ShownWindow& window, std::uint16_t width,
+                                std::uint16_t height) {
+    static_cast<void>(
+        osdrop_mesh_resize_window(mesh_, window.owner.data(), window.id, width, height));
+}
+
 void GroupEngine::window_input(const ShownWindow& window, const osdrop_input& input) {
     static_cast<void>(osdrop_mesh_window_input(mesh_, window.owner.data(), window.id, &input, 0));
 }

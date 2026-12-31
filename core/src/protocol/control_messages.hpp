@@ -56,6 +56,7 @@ enum class ControlType : std::uint8_t {
     WindowButton = 0x68,
     WindowScroll = 0x69,
     WindowCursor = 0x6A,
+    WindowResize = 0x6B,
 };
 
 enum class Platform : std::uint8_t { MacOS = 1, Windows = 2, Android = 3, IOS = 4 };
@@ -547,6 +548,16 @@ struct WindowCursor {
     bool operator==(const WindowCursor&) const = default;
 };
 
+/// Viewer to owner: the user gave the window this size, in points of the whole picture. The owner
+/// answers with a WindowUpdate when its size changes, which may be another one.
+struct WindowResize {
+    static constexpr ControlType kType = ControlType::WindowResize;
+    std::uint32_t window_id = 0;
+    std::uint16_t width = 0;
+    std::uint16_t height = 0;
+    bool operator==(const WindowResize&) const = default;
+};
+
 struct AnnouncedFormat {
     ClipboardFormat format = ClipboardFormat::PlainText;
     std::uint64_t byte_count = 0;
@@ -566,7 +577,8 @@ using ControlMessage =
                  Refuse, KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll, CursorReport,
                  LocalTakeover, DragProbe, DragOffer, DragResult, ClipboardAnnounce, SendOffer,
                  SendResult, WindowOpen, WindowUpdate, WindowClose, WindowReturn, KeyframeRequest,
-                 VideoNack, WindowPresence, WindowKey, WindowButton, WindowScroll, WindowCursor>;
+                 VideoNack, WindowPresence, WindowKey, WindowButton, WindowScroll, WindowCursor,
+                 WindowResize>;
 
 [[nodiscard]] ControlType type_of(const ControlMessage& message);
 

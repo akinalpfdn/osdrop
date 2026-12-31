@@ -52,7 +52,7 @@ final class WindowSharingController {
         let original: CGRect
         let stage: any WindowStage
         let slot: Int
-        let pipeline: WindowPipeline
+        var pipeline: WindowPipeline
         var look: WindowLook
 
         @MainActor var target: WindowInput.Target {
@@ -78,6 +78,9 @@ final class WindowSharingController {
     private var events: Task<Void, Never>?
     @ObservationIgnored private lazy var staging = services.makeStaging()
     private var active: [UInt32: Active] = [:]
+    /// The size each window is to get next, and the windows whose picture is being made or changed.
+    private var wantedSizes: [UInt32: CGSize] = [:]
+    private var changing: Set<UInt32> = []
     /// Windows core gave back before `send` heard their ID.
     private var returnedEarly: [UInt32: WindowReturnReason] = [:]
     /// Counts up when everything is brought back, so a window on its way then does not go on.
@@ -161,6 +164,10 @@ final class WindowSharingController {
             active[id]?.pipeline.requestKeyframe()
         case .presence(let id, let hovered, let keyboard):
             presence(id, hovered: hovered, keyboard: keyboard)
+        case .resize(let id, let width, let height):
+            guard active[id] != nil else { return }
+            wantedSizes[id] = CGSize(width: width, height: height)
+            Task { await self.resizeAsWanted(id) }
         case .input(let id, let event):
             if used == id, let entry = active[id] {
                 input.apply(event, to: entry.target)
@@ -282,12 +289,7 @@ final class WindowSharingController {
         if let reason = returnedEarly[id] {
             throw WindowNoticeError(Self.notice(for: reason, name: nameOf(device)) ?? .failed)
         }
-        let pipeline = WindowPipeline(
-            displayID: stage.displayID, size: stage.size.pixels, captures: services.captures,
-            encoders: services.encoders, sink: { [mesh] frame in mesh.sendWindowFrame(id, frame) },
-            onFailure: { [weak self] failure in
-                Task { @MainActor in self?.pictureFailed(id, failure) }
-            })
+        let pipeline = makePipeline(id, on: stage)
         guard generation == started else {
             close(id, .broughtBack)
             throw WindowNoticeError(.failed)
@@ -296,11 +298,81 @@ final class WindowSharingController {
             window: window, original: original, stage: stage, slot: slot, pipeline: pipeline, look: look)
         windows.append(SharedWindow(id: id, device: device, appName: appName, title: title))
         window.follow { [weak self] change in self?.changed(id, change) }
+        changing.insert(id)  // another size waits until the picture is there
         do {
             try await pipeline.start()
         } catch {
             pictureFailed(id, error)
         }
+        changing.remove(id)
+        await resizeAsWanted(id)
+    }
+
+    private func makePipeline(_ id: UInt32, on stage: any WindowStage) -> WindowPipeline {
+        WindowPipeline(
+            displayID: stage.displayID, size: stage.size.pixels, captures: services.captures,
+            encoders: services.encoders, sink: { [mesh] frame in mesh.sendWindowFrame(id, frame) },
+            onFailure: { [weak self] failure in
+                Task { @MainActor in self?.pictureFailed(id, failure) }
+            })
+    }
+
+    // MARK: - Resizing
+
+    /// Gives a window the last size the other computer asked for, one change at a time.
+    private func resizeAsWanted(_ id: UInt32) async {
+        guard !changing.contains(id) else { return }
+        changing.insert(id)
+        defer { changing.remove(id) }
+        while let picture = wantedSizes.removeValue(forKey: id), active[id] != nil {
+            await resize(id, to: StageSize(picture: picture))
+        }
+    }
+
+    private func resize(_ id: UInt32, to size: StageSize) async {
+        guard let entry = active[id] else { return }
+        guard entry.stage.size != size else {
+            tellLook(entry.look, of: id)  // the other computer waits for an answer
+            return
+        }
+        await entry.pipeline.stop()  // the other computer keeps the last picture meanwhile
+        guard active[id] != nil else { return }
+        do throws(VirtualDisplayError) {
+            try await Self.fit(entry.window, on: entry.stage, at: size)
+        } catch {
+            guard active[id] != nil else { return }  // its display went with it
+            Log.windows.error("A window got no other size: \(String(describing: error), privacy: .public)")
+            end(id, telling: .failed)
+            notice = .failed
+            return
+        }
+        guard var changed = active[id] else { return }
+        let stage = entry.stage
+        changed.look.pixelWidth = UInt16(clamping: stage.size.pixels.width)
+        changed.look.pixelHeight = UInt16(clamping: stage.size.pixels.height)
+        changed.look.scalePercent = UInt16(stage.size.scale * 100)
+        changed.pipeline = makePipeline(id, on: stage)
+        active[id] = changed
+        tellLook(changed.look, of: id)
+        do {
+            try await changed.pipeline.start()
+        } catch {
+            pictureFailed(id, error)
+        }
+    }
+
+    /// Resizes the display and the window on it. An app may keep a size of its own, such as its
+    /// smallest; the display then takes that one, so nothing is cut off or empty around it.
+    private static func fit(
+        _ window: any AppWindow, on stage: any WindowStage, at size: StageSize
+    ) async throws(VirtualDisplayError) {
+        try await stage.resize(to: size)
+        _ = window.setFrame(stage.windowFrame)
+        guard let taken = window.frame?.size else { return }
+        let own = StageSize(window: taken)
+        guard own != size else { return }
+        try await stage.resize(to: own)
+        _ = window.setFrame(stage.windowFrame)
     }
 
     // MARK: - While shared
@@ -318,13 +390,16 @@ final class WindowSharingController {
             if let index = windows.firstIndex(where: { $0.id == id }) {
                 windows[index].title = title
             }
-            let look = entry.look
-            Task { [mesh] in
-                do throws(CoreError) {
-                    try await mesh.updateWindow(id, look)
-                } catch {
-                    Log.windows.info("A title was not sent: \(String(describing: error), privacy: .public)")
-                }
+            tellLook(entry.look, of: id)
+        }
+    }
+
+    private func tellLook(_ look: WindowLook, of id: UInt32) {
+        Task { [mesh] in
+            do throws(CoreError) {
+                try await mesh.updateWindow(id, look)
+            } catch {
+                Log.windows.info("A window's look was not sent: \(String(describing: error), privacy: .public)")
             }
         }
     }
@@ -342,6 +417,7 @@ final class WindowSharingController {
     private func end(_ id: UInt32, telling reason: WindowCloseReason?) {
         guard let entry = active.removeValue(forKey: id) else { return }
         windows.removeAll { $0.id == id }
+        wantedSizes[id] = nil
         if used == id {
             leave()
         }

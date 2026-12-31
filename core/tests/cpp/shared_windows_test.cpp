@@ -342,6 +342,28 @@ struct WindowInputTest : SharedWindowsTest {
     using Texts = std::vector<std::string>;
 };
 
+TEST_F(WindowInputTest, TheOwnerHearsOfANewSizeOnlyForAWindowItShares) {
+    ASSERT_TRUE(viewer().windows->resize(shown_id(id), 960, 1009).has_value());
+    settle();
+    EXPECT_EQ(
+        owner().windows_observer.resizes,
+        (std::vector<protocol::WindowResize>{{.window_id = id, .width = 960, .height = 1009}}));
+    // The answer comes also when the app keeps its size; a look nobody waits for does not.
+    const int before = viewer().windows_observer.updates;
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_TRUE(owner().windows->update(id, kLook).has_value());
+        owner().mesh.flush(network.now);
+        settle();
+        EXPECT_EQ(viewer().windows_observer.updates, before + 1);
+    }
+    EXPECT_FALSE(viewer().windows->resize(shown_id(id), 0, 1009).has_value());
+    EXPECT_FALSE(viewer().windows->resize(shown_id(id + 1), 960, 1009).has_value());
+    ASSERT_TRUE(owner().windows->close(id, protocol::WindowCloseReason::BroughtBack).has_value());
+    ASSERT_TRUE(viewer().windows->resize(shown_id(id), 800, 600).has_value()) << "on their way";
+    settle();
+    EXPECT_EQ(owner().windows_observer.resizes.size(), 1U);
+}
+
 TEST_F(WindowInputTest, InputReachesTheWindowWhileTheCursorAndKeyboardAreThere) {
     key(4, protocol::KeyAction::Down);
     input(osdrop::control::MoveCursor{.position = {.x = 5, .y = 5}});

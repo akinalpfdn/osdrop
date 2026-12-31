@@ -47,6 +47,7 @@ struct SharedWindows::Shared {
     // What the viewer does in the window.
     bool hovered = false;
     bool keyboard = false;
+    bool owes_look = false; ///< the viewer asked for a size: it hears the look, changed or not
     std::optional<bool> caps_lock; ///< as last applied while it has the keyboard
     control::HeldInputs held;
     layout::Point position; ///< its cursor, for releasing buttons
@@ -156,7 +157,7 @@ Status<Error> SharedWindows::update(std::uint32_t window_id, const protocol::Win
     if (window == shared_.end()) {
         return Status<Error>::failure(Error::NotFound);
     }
-    if (window->second.look == look) {
+    if (window->second.look == look && !window->second.owes_look) {
         return Status<Error>::ok();
     }
     protocol::WindowUpdate update{.window_id = window_id, .look = look};
@@ -164,6 +165,7 @@ Status<Error> SharedWindows::update(std::uint32_t window_id, const protocol::Win
         return Status<Error>::failure(encoded.error());
     }
     window->second.look = look;
+    window->second.owes_look = false;
     send_message(window->second.device, std::move(update));
     return Status<Error>::ok();
 }
@@ -576,6 +578,20 @@ Status<Error> SharedWindows::input(const ShownWindowId& id, const control::Injec
     return Status<Error>::ok();
 }
 
+Status<Error> SharedWindows::resize(const ShownWindowId& id, std::uint16_t width,
+                                    std::uint16_t height) {
+    if (!shown_.contains(id)) {
+        return Status<Error>::failure(Error::NotFound);
+    }
+    const protocol::WindowResize message{
+        .window_id = id.window_id, .width = width, .height = height};
+    if (const auto encoded = protocol::encode_control(message); !encoded) {
+        return Status<Error>::failure(encoded.error());
+    }
+    send_message(id.owner, message);
+    return Status<Error>::ok();
+}
+
 Status<Error> SharedWindows::return_window(const ShownWindowId& id, WindowReturnReason reason) {
     if (shown_.erase(id) == 0) {
         return Status<Error>::failure(Error::NotFound);
@@ -721,6 +737,13 @@ bool SharedWindows::handle(const DeviceId& device, const protocol::ControlMessag
                           },
                           [&](const protocol::WindowScroll& m) {
                               receive_scroll(device, m);
+                              return true;
+                          },
+                          [&](const protocol::WindowResize& m) {
+                              if (Shared* window = shared_with(device, m.window_id)) {
+                                  window->owes_look = true;
+                                  observer_.on_window_resize(m.window_id, m.width, m.height);
+                              }
                               return true;
                           },
                           [&](const protocol::WindowCursor& m) {

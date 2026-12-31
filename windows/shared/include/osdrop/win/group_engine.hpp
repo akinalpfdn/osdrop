@@ -312,6 +312,8 @@ public:
     void request_window_keyframe(const ShownWindow& window) override;
     void set_window_presence(const ShownWindow& window,
                              const osdrop_window_presence& presence) override;
+    void resize_window(const ShownWindow& window, std::uint16_t width,
+                       std::uint16_t height) override;
     void window_input(const ShownWindow& window, const osdrop_input& input) override;
     /// The shared clipboard; null without a ClipboardHost. Its copied() runs on the clipboard
     /// thread.

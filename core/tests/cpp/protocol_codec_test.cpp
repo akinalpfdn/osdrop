@@ -189,6 +189,7 @@ std::vector<ControlMessage> boundary_messages() {
                                .x = kEdge,
                                .y = -kEdge},
         protocol::WindowCursor{.window_id = 1, .kind = protocol::CursorKind::Wait},
+        protocol::WindowResize{.window_id = 1, .width = 1, .height = 8192},
     };
 }
 

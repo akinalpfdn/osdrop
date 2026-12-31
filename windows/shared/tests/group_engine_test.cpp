@@ -595,6 +595,11 @@ public:
             self(context).notes.add("presence " + std::to_string(hovered) +
                                     std::to_string(keyboard));
         };
+        callbacks.window_resize = [](void* context, std::uint32_t, std::uint16_t width,
+                                     std::uint16_t height) {
+            self(context).notes.add("resize " + std::to_string(width) + "x" +
+                                    std::to_string(height));
+        };
         callbacks.window_input = [](void* context, std::uint32_t, const osdrop_input* input) {
             self(context).notes.add("input " + std::to_string(input->kind) + " at " +
                                     std::to_string(input->x) + "," + std::to_string(input->y));
@@ -671,6 +676,8 @@ TEST(GroupEngine, ShowsAWindowOfAnotherComputerAndSendsItsInputBack) {
     press.y = 320;
     pc.engine->window_input(window, press);
     EXPECT_TRUE(mac.notes.has("input " + std::to_string(OSDROP_INPUT_BUTTON) + " at 160,320"));
+    pc.engine->resize_window(window, 960, 1009);
+    EXPECT_TRUE(mac.notes.has("resize 960x1009"));
     pc.engine->request_window_keyframe(window);
     EXPECT_TRUE(mac.notes.has("keyframe needed"));
     pc.engine->return_window(window, OSDROP_WINDOW_CLOSED_BY_USER);

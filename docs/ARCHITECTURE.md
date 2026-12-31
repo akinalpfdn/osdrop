@@ -262,11 +262,17 @@ back. Only the Windows engine announces the feature so far.
 - **Mac, the input.** `WindowInput` borrows the Mac's one cursor while the other computer's is over
   the picture, and puts it back afterwards. The Mac's own mouse and keyboard win: using them stops a
   shared window's input for a second. `SystemCursorKinds` tells the viewer which cursor the app shows.
+- **Mac, another size.** A size asked for by the other computer changes the stage in place: the
+  picture stops, the virtual display takes other modes, the window fills it, and a new picture starts
+  with a keyframe. If the app keeps a size of its own, the stage takes that one. Sizes that arrive
+  meanwhile wait, and only the last one counts.
 - **Windows, showing** (`windows/engine/src/shown`). `WindowHost` owns a thread with a message loop
   and a `PictureWindow` per window: an ordinary, per-monitor DPI aware window as large as on the Mac,
   in front without taking the keyboard. Its messages go through the portable `WindowView`
   (`windows/shared`), which places the picture, counts clicks and turns them into input. Alt+F4 and
-  the close button give the window back; other Alt combinations go to the app.
+  the close button give the window back; other Alt combinations go to the app. When the user is done
+  resizing, or Windows snaps or maximises the window, the portable `WindowSizing` says which size to
+  ask the owner for; the window follows the size its owner answers with.
 - **Windows, the picture** (`windows/engine/src/video`). `PictureThread`, one per window, decodes
   with Media Foundation on D3D11, converts to BGRA at the picture's own size without the driver's
   "improvements", and draws it with Direct2D: pixel for pixel when the sizes match, high-quality

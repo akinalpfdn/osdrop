@@ -33,6 +33,14 @@ struct SharedWindowHardwareTests {
         return Dictionary(uniqueKeysWithValues: ids.prefix(Int(count)).map { ($0, CGDisplayBounds($0)) })
     }
 
+    /// A display goes a moment after it is destroyed, and the next test would take it for the user's.
+    private func waitUntilOnly(_ displays: [CGDirectDisplayID: CGRect]) async throws {
+        for _ in 0..<60 where Self.allDisplays().count != displays.count {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(Self.allDisplays() == displays)
+    }
+
     /// Movements the mouse or trackpad reported since the Mac started.
     private static func physicalMovements() -> UInt32 {
         CGEventSource.counterForEventType(.hidSystemState, eventType: .mouseMoved)
@@ -83,14 +91,108 @@ struct SharedWindowHardwareTests {
                 #expect(shared.isNull || shared.size == .zero, "only a corner touches display \(id)")
             }
         }
-        for _ in 0..<60 where Self.allDisplays().count != before.count {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(Self.allDisplays() == before)
+        try await waitUntilOnly(before)
         // Only a mouse nobody touched tells whether macOS moved the cursor.
         let touched = Self.physicalMovements() - movements
         measured("cursor from \(start) to \(cursor()), \(touched) movements of the mouse meanwhile")
         #expect(touched != 0 || cursor() == start)
+    }
+
+    /// The modes macOS lists for a display, also those it calls unusable for a desktop.
+    private static func modes(of display: CGDirectDisplayID) -> [(points: DisplaySize, scale: Int, isUsable: Bool)] {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+        let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode] ?? []
+        return modes.map {
+            (
+                DisplaySize(width: $0.width, height: $0.height), $0.pixelWidth / max($0.width, 1),
+                $0.isUsableForDesktopGUI()
+            )
+        }
+    }
+
+    @Test("Every size a stage can have is offered as a mode, small ones included")
+    func smallSizesAreOffered() async throws {
+        let sizes = [(100, 100), (700, 1000), (100, 1010), (1024, 100), (2560, 1400)]
+        let before = Self.allDisplays()
+        let provider = CGVirtualDisplayProvider()
+        var display: (any VirtualDisplayHandle)?
+        for (width, height) in sizes {
+            let size = StageSize(picture: CGSize(width: width, height: height))
+            let configuration = try VirtualDisplayConfiguration.stage(size, slot: 0)
+            let started = ContinuousClock.now
+            if let display {
+                try display.reconfigure(configuration)
+            } else {
+                display = try provider.createDisplay(configuration, spacerCount: 0)
+            }
+            let id = try #require(display).displayID
+            var single: Duration?
+            var wanted: (after: Duration, isUsable: Bool)?
+            while ContinuousClock.now - started < .milliseconds(1500), wanted == nil {
+                let modes = Self.modes(of: id)
+                if single == nil, modes.contains(where: { $0.scale == 1 && $0.points == size.pixels }) {
+                    single = ContinuousClock.now - started
+                }
+                if let mode = modes.first(where: { $0.scale == size.scale && $0.points == size.points }) {
+                    wanted = (ContinuousClock.now - started, mode.isUsable)
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            measured(
+                "\(size.points) at \(size.scale)x: pixels listed after \(String(describing: single)), "
+                    + "wanted mode \(String(describing: wanted))")
+            if wanted == nil {
+                measured(
+                    "  listed instead: \(Self.modes(of: id).map { "\($0.points)@\($0.scale)\($0.isUsable ? "" : " unusable")" })"
+                )
+            }
+            #expect(wanted?.isUsable == true, "\(size.points) at \(size.scale)x")
+        }
+        provider.destroyAll()
+        try await waitUntilOnly(before)
+    }
+
+    @Test("The display takes other sizes in place, and its picture goes on")
+    func stageChangesItsSize() async throws {
+        let window = TestWindow()
+        window.show()
+        defer { window.close() }
+        let before = Self.allDisplays()
+        try await withStage { stage in
+            // Half of a Full HD screen, a small window, and one too large for two pixels per point.
+            for picture in [
+                CGSize(width: 960, height: 1009), CGSize(width: 100, height: 100), CGSize(width: 2560, height: 1400),
+            ] {
+                let size = StageSize(picture: picture)
+                let started = ContinuousClock.now
+                try await stage.resize(to: size)
+                measured("\(size.points) points at \(size.scale)x after \(ContinuousClock.now - started)")
+                let bounds = CGDisplayBounds(stage.displayID)
+                let wanted = DisplayCorner.bottomRight.origin(for: bounds.size, around: Array(before.values))
+                measured("now at \(bounds), asked for \(String(describing: wanted)), window area \(stage.windowFrame)")
+                #expect(bounds.size == CGSize(width: size.points.width, height: size.points.height))
+                #expect(bounds.origin == wanted)
+                #expect(CGDisplayCopyDisplayMode(stage.displayID)?.pixelWidth == size.pixels.width)
+                #expect(DisplayUnits.collides(stage.displayID, units: DisplayUnits.current()) == false)
+                for (id, frame) in before {
+                    #expect(CGDisplayBounds(id) == frame, "the user's displays did not move")
+                }
+                guard CGPreflightScreenCaptureAccess() else { continue }
+                place(window, on: stage)
+                let frames = Locked<Int>(0)
+                let failures = Locked<[WindowPipelineFailure]>([])
+                let pipeline = WindowPipeline(
+                    displayID: stage.displayID, size: size.pixels, captures: ScreenCaptureKitCaptureFactory(),
+                    encoders: VideoToolboxEncoderFactory(), sink: { _ in frames.withLock { $0 += 1 } },
+                    onFailure: { failure in failures.withLock { $0.append(failure) } })
+                try await pipeline.start()
+                try await Task.sleep(for: .milliseconds(300))
+                await pipeline.stop()
+                measured("\(frames.withLock { $0 }) frames, first after start within 300 ms")
+                #expect(frames.withLock { $0 } > 0)
+                #expect(failures.withLock { $0 }.isEmpty)
+            }
+        }
     }
 
     @Test("A click and keys reach a window on that display", arguments: [false, true])

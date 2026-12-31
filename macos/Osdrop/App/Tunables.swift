@@ -157,8 +157,12 @@ enum Tunables {
         static let localInputPause: Duration = .seconds(1)
         /// How often the cursor's shape is read while the other computer's cursor is over a window.
         static let cursorCheckInterval: Duration = .milliseconds(50)
-        /// Smaller windows get a display of this size (points).
-        static let smallestDisplay = DisplaySize(width: 640, height: 480)
+        /// Smaller windows get a display of this size (points); one at least as high as
+        /// `narrowestDisplay` may be as narrow as that. macOS calls the modes of smaller displays
+        /// unusable for a desktop. Measured on macOS 27, 2026-12-31: these two are usable; 640×480,
+        /// 640×750, 700×510, 700×686 and 800×510 are not.
+        static let smallestDisplay = DisplaySize(width: 800, height: 600)
+        static let narrowestDisplay = DisplaySize(width: 640, height: 1010)
     }
 
     enum VirtualDisplay {

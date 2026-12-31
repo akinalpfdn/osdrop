@@ -51,3 +51,13 @@ A window of a Mac app, sent from the menu, opens as a window on the PC and is us
   engine announces the windows feature, so the Mac's menu offers the PC. Checked on the Mac only: the engine links
   with zig's mingw-w64 headers, and the portable tests carry a window, its frames and its input between two real
   meshes. Open: the MSVC build and the first run on the PC, the app's icon, the switches for the permission.
+- 2026-12-31, first run on the PC, the user's verdict: go. VS Code and Chrome (video too) were used from the PC at
+  the same time; sharpness "above my expectation", no latency felt, "exactly what I want". Still open: the
+  measured latency, a pulled cable and quitting on either side, the app's icon, the switches for the permission.
+- 2026-12-31, user request from that run: a window snapped to half of the PC's screen kept its shape. Resizing is
+  taken from Phase 25 into this one (WindowResize, 0x6B).
+- 2026-12-31, measured (`SharedWindowHardwareTests`): macOS gives a living virtual display another size in place;
+  960x1010 points were ready after 0.71 s, exactly off the corner, and its picture went on. macOS calls 2x modes of
+  640x480, 640x750, 700x510, 700x686 and 800x510 points unusable for a desktop, so sending a small window failed
+  until now; 800x600 and 640x1010 are usable, and the smallest stages rest on those two. Not run on the real window
+  server: a picture after going to 2560x1400 at 1x.

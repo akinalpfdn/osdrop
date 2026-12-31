@@ -36,6 +36,9 @@ protocol VirtualDisplayHandle: AnyObject {
     func currentResolution() -> DisplayResolution?
     /// Switches resolution until the display goes.
     func activate(_ resolution: DisplayResolution) throws(VirtualDisplayError)
+    /// Gives the display the size of `configuration`, within the `largestPixelSize` it was made
+    /// with; its identity stays. Wait until it is ready and activate the resolution afterwards.
+    func reconfigure(_ configuration: VirtualDisplayConfiguration) throws(VirtualDisplayError)
     func destroy()
 }
 

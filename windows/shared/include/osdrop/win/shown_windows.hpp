@@ -50,6 +50,9 @@ public:
     virtual void request_window_keyframe(const ShownWindow& window) = 0;
     virtual void set_window_presence(const ShownWindow& window,
                                      const osdrop_window_presence& presence) = 0;
+    /// The user gave the window this size, in points of its owner; core's answer is updated().
+    virtual void resize_window(const ShownWindow& window, std::uint16_t width,
+                               std::uint16_t height) = 0;
     virtual void window_input(const ShownWindow& window, const osdrop_input& input) = 0;
 };
 

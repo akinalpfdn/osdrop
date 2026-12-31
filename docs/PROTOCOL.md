@@ -10,7 +10,7 @@ changes are additive and raise the minor version.
 
 Minor versions: 0 is the first release (0.1.x); 1 adds platforms 3, Android, and 4, iOS, and sending files
 (SendOffer, SendResult, object kind 3) (0.2.0); 2 adds shared windows (Capabilities bit 5, messages
-0x60–0x6A, WindowMotion, video datagrams).
+0x60–0x6B, WindowMotion, video datagrams).
 
 ## Conventions
 
@@ -138,6 +138,7 @@ plaintext messages (65552 with the 16-byte AEAD tag). A control message is:
 | 0x68 | WindowButton | viewer → owner (minor 2) |
 | 0x69 | WindowScroll | viewer → owner (minor 2) |
 | 0x6A | WindowCursor | owner → viewer: the cursor the app shows (minor 2) |
+| 0x6B | WindowResize | viewer → owner: the user gave the window another size (minor 2) |
 
 ### 0x01 Hello
 
@@ -689,6 +690,19 @@ as it does for a controller. Caps Lock is not sent as a key.
 The picture does not contain the cursor; the viewer shows its own of this kind over it, an arrow
 until the first message.
 
+#### 0x6B WindowResize
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| width | u16 | 1–8192: the wanted size of the whole picture, in points of the owner |
+| height | u16 | 1–8192 |
+
+Sent once the user is done resizing. The owner resizes the window as far as its app and its encoder
+allow and answers with WindowUpdate, also when the look stays as it was; of several sizes in a row
+it may apply and answer only the last. The viewer's window then takes the size of the look, unless its place is not free to
+choose (maximised, or snapped to a part of the screen).
+
 ## Input datagrams (UDP)
 
 A datagram is at most **1200 bytes**. It consists of a header that travels in clear (it is the
@@ -1081,7 +1095,7 @@ clipboard: bit 3; windows: bit 5), and the receiving side refuses requests that 
 
 | Denied | Refused |
 |--------|---------|
-| control | Enter gets Refuse 3 (not permitted); KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll and PointerMotion are dropped; so are WindowPresence, WindowKey, WindowButton, WindowScroll and WindowMotion |
+| control | Enter gets Refuse 3 (not permitted); KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll and PointerMotion are dropped; so are WindowPresence, WindowKey, WindowButton, WindowScroll, WindowMotion and WindowResize |
 | files | An Enter carrying a drag gets Refuse 3; a forwarded DragOffer (probe_id 0) is dropped, also when its source is a member that may not send files |
 | clipboard | ClipboardAnnounce is dropped; a ManifestRequest or ContentRequest for the clipboard gets TransferError NOT_PERMITTED |
 | windows | WindowOpen gets WindowReturn 2 (not permitted), and so does every window of that member already shown |

@@ -68,6 +68,7 @@ control/window_key.bin	control	valid	103	key A down in a window
 control/window_button_outside.bin	control	valid	104	left button up left of the picture
 control/window_scroll.bin	control	valid	105	one line up
 control/window_cursor_hidden.bin	control	valid	106	no cursor
+control/window_resize.bin	control	valid	107	half of a Full HD screen
 control/window_cursor_wait.bin	control	valid	106	the last cursor kind
 control/clipboard_text_image.bin	control	valid	64	text, HTML and an image
 control/clipboard_all_formats.bin	control	valid	64	every format
@@ -242,6 +243,8 @@ malformed/window_button_clicks_0.bin	control	error	8	click_count 0
 malformed/window_button_x_outside.bin	control	error	8	x one past 2^28
 malformed/window_scroll_unit_3.bin	control	error	8	unit 3
 malformed/window_scroll_cut.bin	control	error	3	position cut short
+malformed/window_resize_width_0.bin	control	error	8	width 0
+malformed/window_resize_height_8193.bin	control	error	8	height 8193
 malformed/window_cursor_14.bin	control	error	8	cursor kind 14
 malformed/clipboard_id_0.bin	control	error	8	clip_id 0
 malformed/clipboard_no_formats.bin	control	error	8	format_count 0

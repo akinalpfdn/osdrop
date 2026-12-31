@@ -171,6 +171,19 @@ RECT placement_of(const win::ShownLook& look) {
     return {.left = left, .top = top, .right = left + width, .bottom = top + height};
 }
 
+/// Whether the window fills a half or a quarter of the screen that Windows snapped it to. Windows
+/// 10 1903 and later know; no import library has the function.
+bool is_arranged(HWND window) {
+    using IsWindowArranged = BOOL(WINAPI*)(HWND);
+    static const auto ask = [] {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        return user32 == nullptr ? nullptr
+                                 : reinterpret_cast<IsWindowArranged>(reinterpret_cast<void*>(
+                                       GetProcAddress(user32, "IsWindowArranged")));
+    }();
+    return ask != nullptr && ask(window) != FALSE;
+}
+
 std::wstring wide(const std::string& text) {
     const auto units = win::utf16_of_utf8(text);
     return units ? std::wstring(units->begin(), units->end()) : std::wstring();
@@ -180,7 +193,7 @@ std::wstring wide(const std::string& text) {
 
 PictureWindow::PictureWindow(const win::ShownWindow& window, const win::ShownLook& look,
                              std::string app_name, win::WindowOwnerLink& link, Listener listener)
-    : app_name_(std::move(app_name)), listener_(std::move(listener)),
+    : id_(window), link_(&link), app_name_(std::move(app_name)), listener_(std::move(listener)),
       view_(size_of(look), click_settings(),
             {.presence =
                  [&link, window](const osdrop_window_presence& presence) {
@@ -188,7 +201,7 @@ PictureWindow::PictureWindow(const win::ShownWindow& window, const win::ShownLoo
                  },
              .input = [&link,
                        window](const osdrop_input& input) { link.window_input(window, input); }}),
-      cursor_(cursor_of(OSDROP_CURSOR_ARROW)) {
+      sizing_(size_of(look), look.scale_percent), cursor_(cursor_of(OSDROP_CURSOR_ARROW)) {
     if (!create(look)) {
         return;
     }
@@ -196,6 +209,7 @@ PictureWindow::PictureWindow(const win::ShownWindow& window, const win::ShownLoo
     GetClientRect(window_, &client);
     const win::PixelSize size{.width = client.right, .height = client.bottom};
     view_.set_client(size);
+    sizing_.settled(size, GetDpiForWindow(window_));
     picture_ = std::make_unique<video::PictureThread>(
         window_, size_of(look), size,
         video::PictureThread::Callbacks{
@@ -259,6 +273,13 @@ void PictureWindow::set_look(const win::ShownLook& look) {
     set_title(look.title);
     view_.set_picture(size_of(look));
     picture_->set_picture(size_of(look));
+    if (sizing_.follows(size_of(look), look.scale_percent)) {
+        if (in_size_move_) {
+            follows_later_ = true;
+        } else {
+            follow_picture();
+        }
+    }
 }
 
 void PictureWindow::set_cursor(osdrop_cursor_kind kind) {
@@ -284,6 +305,13 @@ std::optional<LRESULT> PictureWindow::handle(UINT message, WPARAM wparam, LPARAM
     switch (message) {
     case WM_SIZE:
         resized({.width = GET_X_LPARAM(lparam), .height = GET_Y_LPARAM(lparam)});
+        return 0;
+    case WM_ENTERSIZEMOVE:
+        in_size_move_ = true;
+        return 0;
+    case WM_EXITSIZEMOVE:
+        in_size_move_ = false;
+        ask_for_size();
         return 0;
     case WM_DPICHANGED: {
         const RECT& suggested = *reinterpret_cast<const RECT*>(lparam);
@@ -325,7 +353,50 @@ void PictureWindow::resized(win::PixelSize client) {
     view_.set_client(client);
     if (picture_ != nullptr) {
         picture_->set_client(client);
+        if (!in_size_move_ && !following_) {
+            ask_for_size(); // maximised, restored or snapped
+        }
     }
+}
+
+void PictureWindow::ask_for_size() {
+    RECT client{};
+    GetClientRect(window_, &client);
+    const auto wanted =
+        sizing_.resized({.width = client.right, .height = client.bottom}, GetDpiForWindow(window_));
+    if (wanted) {
+        follows_later_ = false; // the answer to this one counts
+        link_->resize_window(id_, static_cast<std::uint16_t>(wanted->width),
+                             static_cast<std::uint16_t>(wanted->height));
+    } else if (std::exchange(follows_later_, false)) {
+        follow_picture();
+    }
+}
+
+void PictureWindow::follow_picture() {
+    if (IsZoomed(window_) != FALSE || IsIconic(window_) != FALSE || is_arranged(window_)) {
+        return; // the picture is centred in it
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &info);
+    const UINT dpi = GetDpiForWindow(window_);
+    RECT border{};
+    AdjustWindowRectExForDpi(&border, kStyle, FALSE, 0, dpi);
+    const LONG border_width = border.right - border.left;
+    const LONG border_height = border.bottom - border.top;
+    const win::PixelSize client = sizing_.client(
+        dpi,
+        {.width = static_cast<std::int32_t>(info.rcWork.right - info.rcWork.left - border_width),
+         .height =
+             static_cast<std::int32_t>(info.rcWork.bottom - info.rcWork.top - border_height)});
+    following_ = true;
+    SetWindowPos(window_, nullptr, 0, 0, client.width + border_width, client.height + border_height,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    following_ = false;
+    RECT taken{}; // Windows has a smallest size of its own
+    GetClientRect(window_, &taken);
+    sizing_.settled({.width = taken.right, .height = taken.bottom}, dpi);
 }
 
 std::optional<LRESULT> PictureWindow::handle_mouse(UINT message, WPARAM wparam, LPARAM lparam) {

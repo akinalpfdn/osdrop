@@ -16,12 +16,19 @@ final class FakeWindow: AppWindow {
     var frame: CGRect? = FakeWindow.original
     var isFullScreen = false
     var refusesToMove = false
+    /// The app's own limits.
+    var smallest = CGSize.zero
+    var largest = CGSize(width: 10_000, height: 10_000)
     private(set) var raises = 0
     private(set) var changed: (@MainActor (AppWindowChange) -> Void)?
 
     func setFrame(_ frame: CGRect) -> Bool {
         guard !refusesToMove else { return false }
-        self.frame = frame
+        self.frame = CGRect(
+            origin: frame.origin,
+            size: CGSize(
+                width: min(max(frame.width, smallest.width), largest.width),
+                height: min(max(frame.height, smallest.height), largest.height)))
         return true
     }
     func raise() { raises += 1 }
@@ -38,8 +45,15 @@ final class FakeWindowFinder: AppWindowFinding {
 @MainActor
 final class FakeStage: WindowStage {
     let displayID: CGDirectDisplayID
-    let size: StageSize
-    let windowFrame: CGRect
+    private(set) var size: StageSize
+    private(set) var resizes = 0
+    var resizeError: VirtualDisplayError?
+    /// Runs while the display changes its size, as something else on the main actor could.
+    var whileResizing: (() -> Void)?
+    var windowFrame: CGRect {
+        CGRect(
+            x: 1470, y: 981, width: size.points.width, height: size.points.height - Tunables.Windows.menuBarHeight)
+    }
     var frame: CGRect { CGRect(x: 1470, y: 951, width: size.points.width, height: size.points.height) }
     private let onClose: () -> Void
 
@@ -47,8 +61,13 @@ final class FakeStage: WindowStage {
         self.displayID = displayID
         self.size = size
         self.onClose = onClose
-        windowFrame = CGRect(
-            x: 1470, y: 981, width: size.points.width, height: size.points.height - Tunables.Windows.menuBarHeight)
+    }
+    func resize(to size: StageSize) async throws(VirtualDisplayError) {
+        resizes += 1
+        await Task.yield()
+        whileResizing?()
+        if let resizeError { throw resizeError }
+        self.size = size
     }
     func close() { onClose() }
 }
@@ -57,6 +76,7 @@ final class FakeStage: WindowStage {
 final class FakeStaging: WindowStaging {
     private(set) var slots: [Int] = []
     private(set) var open: Set<CGDirectDisplayID> = []
+    private(set) var stages: [FakeStage] = []
     var error: VirtualDisplayError?
     /// Runs while the stage is being made, as something else on the main actor could.
     var whileMaking: (() -> Void)?
@@ -70,10 +90,12 @@ final class FakeStaging: WindowStaging {
         slots.append(slot)
         let id = CGDirectDisplayID(100 + slots.count)
         open.insert(id)
-        return FakeStage(displayID: id, size: StageSize(window: window)) { [self] in
+        let stage = FakeStage(displayID: id, size: StageSize(window: window)) { [self] in
             onClose?()
             open.remove(id)
         }
+        stages.append(stage)
+        return stage
     }
 }
 

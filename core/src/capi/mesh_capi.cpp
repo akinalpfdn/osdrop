@@ -640,6 +640,12 @@ public:
                                        static_cast<std::uint8_t>(keyboard));
         }
     }
+    void on_window_resize(std::uint32_t window_id, std::uint16_t width,
+                          std::uint16_t height) override {
+        if (callbacks_.window_resize != nullptr) {
+            callbacks_.window_resize(callbacks_.context, window_id, width, height);
+        }
+    }
     void on_window_input(std::uint32_t window_id, const control::Injection& injection) override {
         if (callbacks_.window_input != nullptr) {
             const osdrop_input input = to_input(injection);
@@ -1753,6 +1759,21 @@ osdrop_result osdrop_mesh_set_window_presence(osdrop_mesh* mesh, const uint8_t* 
     mesh->node->run(
         [&windows = *mesh->windows, id, reported](mesh::Mesh& node_mesh, TimePoint now) {
             static_cast<void>(windows.set_presence(id, reported)); // the window may be gone already
+            node_mesh.flush(now);
+        });
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_mesh_resize_window(osdrop_mesh* mesh, const uint8_t* device_id,
+                                        uint32_t window_id, uint16_t width, uint16_t height) {
+    if (mesh == nullptr || device_id == nullptr || width == 0 || height == 0 ||
+        width > protocol::kMaxWindowPixels || height > protocol::kMaxWindowPixels) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const window::ShownWindowId id{.owner = read_id(device_id), .window_id = window_id};
+    mesh->node->run(
+        [&windows = *mesh->windows, id, width, height](mesh::Mesh& node_mesh, TimePoint now) {
+            static_cast<void>(windows.resize(id, width, height)); // the window may be gone already
             node_mesh.flush(now);
         });
     return OSDROP_OK;

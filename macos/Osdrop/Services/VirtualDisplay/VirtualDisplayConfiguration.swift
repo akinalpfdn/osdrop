@@ -57,6 +57,8 @@ struct VirtualDisplayConfiguration: Hashable, Sendable {
     let refreshRate: Double
     let physicalSizeMillimeters: CGSize
     let isHiDPI: Bool
+    /// The largest `pixelSize` the display may be given later; fixed when it is made.
+    let largestPixelSize: DisplaySize
 
     init(
         name: String,
@@ -64,7 +66,8 @@ struct VirtualDisplayConfiguration: Hashable, Sendable {
         pixelSize: DisplaySize,
         refreshRate: Double,
         physicalSizeMillimeters: CGSize,
-        isHiDPI: Bool
+        isHiDPI: Bool,
+        largestPixelSize: DisplaySize? = nil
     ) throws(VirtualDisplayError) {
         let limits = Tunables.VirtualDisplay.self
         guard limits.pixelWidthRange.contains(pixelSize.width), limits.pixelHeightRange.contains(pixelSize.height)
@@ -83,11 +86,12 @@ struct VirtualDisplayConfiguration: Hashable, Sendable {
         self.refreshRate = refreshRate
         self.physicalSizeMillimeters = physicalSizeMillimeters
         self.isHiDPI = isHiDPI
+        self.largestPixelSize = largestPixelSize ?? pixelSize
     }
 
     /// Largest backing the display may render. HiDPI needs room for a 2× backing of the native size.
     var maximumPixelSize: DisplaySize {
-        isHiDPI ? pixelSize.scaled(by: 2) : pixelSize
+        isHiDPI || largestPixelSize != pixelSize ? largestPixelSize.scaled(by: 2) : pixelSize
     }
 
     /// Modes handed to the window server: one point per pixel, and with HiDPI also half as many

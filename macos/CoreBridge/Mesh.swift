@@ -658,6 +658,9 @@ private final class MeshCallbackBox: Sendable {
         callbacks.window_presence = { context, id, hovered, keyboard in
             MeshCallbackBox.from(context)?.windows.yield(.presence(id, hovered: hovered == 1, keyboard: keyboard == 1))
         }
+        callbacks.window_resize = { context, id, width, height in
+            MeshCallbackBox.from(context)?.windows.yield(.resize(id, width: Int(width), height: Int(height)))
+        }
         callbacks.window_input = { context, id, input in
             guard let input = input?.pointee else { return }
             MeshCallbackBox.from(context)?.windows.yield(.input(id, ControlInput(input)))

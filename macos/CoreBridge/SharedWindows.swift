@@ -101,6 +101,8 @@ public enum WindowEvent: Sendable, Equatable {
     /// Input to inject into the window. Positions are in 1/16 pixel of its picture, and every key
     /// and button that goes down comes up again, however the window ends.
     case input(UInt32, ControlInput)
+    /// The other computer's user gave the window this size, in points of its whole picture.
+    case resize(UInt32, width: Int, height: Int)
 }
 
 extension Mesh {

@@ -603,6 +603,12 @@ typedef struct osdrop_mesh_callbacks {
      */
     void (*window_presence)(void* context, uint32_t window_id, uint8_t hovered, uint8_t keyboard);
     void (*window_input)(void* context, uint32_t window_id, const osdrop_input* input);
+    /*
+     * The other computer's user gave the shared window another size: `width` and `height` of its
+     * whole picture, in points. Resize it as far as its app allows, and report the size it got with
+     * osdrop_mesh_update_window, also when that is the one it had.
+     */
+    void (*window_resize)(void* context, uint32_t window_id, uint16_t width, uint16_t height);
     /* The member `device_id` shows a window on this computer. `look` and `app_name` (UTF-8) are
      * valid during the call only. IDs are the member's own: two members may use the same one. */
     void (*window_opened)(void* context, const uint8_t* device_id, uint32_t window_id,
@@ -927,6 +933,10 @@ osdrop_result osdrop_mesh_set_window_presence(osdrop_mesh* mesh, const uint8_t* 
 osdrop_result osdrop_mesh_window_input(osdrop_mesh* mesh, const uint8_t* device_id,
                                        uint32_t window_id, const osdrop_input* input,
                                        uint64_t age_us);
+/* On the computer that shows the window: its user gave it this size, in points of the computer it
+ * belongs to, 1 to 8192 a side. The size it gets comes with window_updated. */
+osdrop_result osdrop_mesh_resize_window(osdrop_mesh* mesh, const uint8_t* device_id,
+                                        uint32_t window_id, uint16_t width, uint16_t height);
 /* On the computer that shows the window: give it back, or ask for a keyframe after the decoder
  * failed. NOT_FOUND for a window that is not shown (any more). */
 osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,

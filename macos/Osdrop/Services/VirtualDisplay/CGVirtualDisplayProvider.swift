@@ -92,22 +92,21 @@ final class CGVirtualDisplayProvider: VirtualDisplayProviding {
             Log.virtualDisplay.error("CGVirtualDisplay creation failed")
             throw .creationFailed
         }
-        guard display.apply(settings(for: configuration)) else {
+        guard display.apply(configuration.settings) else {
             Log.virtualDisplay.error("CGVirtualDisplay rejected settings for \(display.displayID)")
             throw .settingsRejected
         }
         return display
     }
 
-    private static func settings(for configuration: VirtualDisplayConfiguration) -> CGVirtualDisplaySettings {
+}
+
+private extension VirtualDisplayConfiguration {
+    var settings: CGVirtualDisplaySettings {
         let settings = CGVirtualDisplaySettings()
-        settings.hiDPI = configuration.isHiDPI ? 1 : 0
-        settings.modes = configuration.modes.map {
-            CGVirtualDisplayMode(
-                width: UInt32($0.width),
-                height: UInt32($0.height),
-                refreshRate: configuration.refreshRate
-            )
+        settings.hiDPI = isHiDPI ? 1 : 0
+        settings.modes = modes.map {
+            CGVirtualDisplayMode(width: UInt32($0.width), height: UInt32($0.height), refreshRate: refreshRate)
         }
         return settings
     }
@@ -115,7 +114,7 @@ final class CGVirtualDisplayProvider: VirtualDisplayProviding {
 
 @MainActor
 private final class CGVirtualDisplayHandle: VirtualDisplayHandle {
-    let configuration: VirtualDisplayConfiguration
+    private(set) var configuration: VirtualDisplayConfiguration
     let displayID: CGDirectDisplayID
     // Releasing this object is what removes the display from the system.
     private var display: CGVirtualDisplay?
@@ -172,6 +171,15 @@ private final class CGVirtualDisplayHandle: VirtualDisplayHandle {
     func activate(_ resolution: DisplayResolution) throws(VirtualDisplayError) {
         guard isActive else { throw .displayDestroyed }
         try DisplayModes.activate(resolution, on: displayID)
+    }
+
+    func reconfigure(_ configuration: VirtualDisplayConfiguration) throws(VirtualDisplayError) {
+        guard let display else { throw .displayDestroyed }
+        guard display.apply(configuration.settings) else {
+            Log.virtualDisplay.error("CGVirtualDisplay rejected a new size for \(self.displayID)")
+            throw .settingsRejected
+        }
+        self.configuration = configuration
     }
 
     func destroy() {

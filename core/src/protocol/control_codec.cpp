@@ -317,6 +317,11 @@ Check validate(const WindowCursor& m) {
     return range(m.window_id != 0 && enum_in(m.kind, 0, 13));
 }
 
+Check validate(const WindowResize& m) {
+    return range(m.window_id != 0 && in_range(m.width, 1, kMaxWindowPixels) &&
+                 in_range(m.height, 1, kMaxWindowPixels));
+}
+
 // --- Decoding ------------------------------------------------------------------------------------
 // Readers fail with Truncated when the input ends, check counts before allocating, and report a
 // reserved field or flag bit that is not 0 as ValueOutOfRange once the whole body is read.
@@ -756,6 +761,14 @@ Decoded read_window_scroll(BodyReader& b) {
     return finish(b, m);
 }
 
+Decoded read_window_resize(BodyReader& b) {
+    WindowResize m;
+    if (!b.raw().u32(m.window_id) || !b.raw().u16(m.width) || !b.raw().u16(m.height)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
 Decoded read_window_cursor(BodyReader& b) {
     WindowCursor m;
     if (!b.raw().u32(m.window_id) || !b.enumeration(m.kind)) {
@@ -844,6 +857,8 @@ Decoded read_body(std::uint8_t type, BodyReader& b) {
         return read_window_scroll(b);
     case ControlType::WindowCursor:
         return read_window_cursor(b);
+    case ControlType::WindowResize:
+        return read_window_resize(b);
     }
     return decode_failure(Error::UnknownType);
 }
@@ -1102,6 +1117,11 @@ void write_body(Writer& w, const ControlMessage& message) {
                    [&](const WindowCursor& m) {
                        w.u32(m.window_id);
                        write_enum(w, m.kind);
+                   },
+                   [&](const WindowResize& m) {
+                       w.u32(m.window_id);
+                       w.u16(m.width);
+                       w.u16(m.height);
                    },
                    [&](const ClipboardAnnounce& m) {
                        w.u64(m.clip_id);
