@@ -127,6 +127,8 @@ public:
     virtual void on_peer_responsive(const DeviceId& device, bool responsive) = 0;
     virtual void on_message(const DeviceId& device, const protocol::ControlMessage& message) = 0;
     virtual void on_motion(const DeviceId& device, const protocol::PointerMotion& motion) = 0;
+    /// The cursor of `device` over a window this computer shares with it.
+    virtual void on_window_motion(const DeviceId& device, const protocol::WindowMotion& motion) = 0;
     /// A piece of the picture of a window `device` shares; valid only during the call.
     virtual void on_video(const DeviceId& device, const protocol::VideoFragment& fragment) = 0;
     /// The peer opened a transfer stream to this computer.
@@ -203,6 +205,9 @@ public:
     send_message(const DeviceId& device, const protocol::ControlMessage& message, TimePoint now);
     [[nodiscard]] Status<Error> send_motion(const DeviceId& device,
                                             const protocol::PointerMotion& motion, TimePoint now);
+    /// Only to a member that shares a window with this computer.
+    [[nodiscard]] Status<Error>
+    send_window_motion(const DeviceId& device, const protocol::WindowMotion& motion, TimePoint now);
     /// Fails with INVALID_STATE unless the peer announced kFeatureWindows.
     [[nodiscard]] Status<Error> send_video(const DeviceId& device,
                                            const protocol::VideoFragment& fragment, TimePoint now);

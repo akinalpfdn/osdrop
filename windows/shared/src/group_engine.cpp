@@ -99,6 +99,17 @@ Expected<std::vector<Item>, osdrop_result> read_list(const Read& read) {
     return Result::failure(OSDROP_ERROR_BUFFER_TOO_SMALL);
 }
 
+ShownWindow window_of(const std::uint8_t* device, std::uint32_t id) {
+    return {.owner = bytes_of<OSDROP_DEVICE_ID_SIZE>(device), .id = id};
+}
+
+ShownLook look_of(const osdrop_window_look& look) {
+    return {.pixel_width = look.pixel_width,
+            .pixel_height = look.pixel_height,
+            .scale_percent = look.scale_percent,
+            .title = look.title};
+}
+
 } // namespace
 
 Expected<std::unique_ptr<GroupEngine>, osdrop_result>
@@ -234,16 +245,17 @@ osdrop_result GroupEngine::create_mesh(const std::vector<std::uint8_t>& secret,
                                        const std::optional<std::vector<std::uint8_t>>& group,
                                        const std::optional<std::vector<std::uint8_t>>& layout,
                                        std::uint16_t port) {
-    const osdrop_mesh_config config{.secret_key = secret.data(),
-                                    .device_name = config_.device_name.c_str(),
-                                    .platform = OSDROP_PLATFORM_WINDOWS,
-                                    .group_state = group ? group->data() : nullptr,
-                                    .group_state_size = group ? group->size() : 0,
-                                    .layout_state = layout ? layout->data() : nullptr,
-                                    .layout_state_size = layout ? layout->size() : 0,
-                                    .features = config_.features,
-                                    .max_transfer_streams = kTransferStreams,
-                                    .listen_port = port};
+    const osdrop_mesh_config config{
+        .secret_key = secret.data(),
+        .device_name = config_.device_name.c_str(),
+        .platform = OSDROP_PLATFORM_WINDOWS,
+        .group_state = group ? group->data() : nullptr,
+        .group_state_size = group ? group->size() : 0,
+        .layout_state = layout ? layout->data() : nullptr,
+        .layout_state_size = layout ? layout->size() : 0,
+        .features = config_.features | (config_.windows != nullptr ? OSDROP_FEATURE_WINDOWS : 0U),
+        .max_transfer_streams = kTransferStreams,
+        .listen_port = port};
     const osdrop_mesh_callbacks mesh_callbacks = callbacks();
     osdrop_mesh* created = nullptr;
     const osdrop_result result =
@@ -368,6 +380,7 @@ osdrop_mesh_callbacks GroupEngine::callbacks() {
     control_callbacks(result);
     drag_callbacks(result);
     send_callbacks(result);
+    window_callbacks(result);
     result.transfer_progress = [](void* context, const osdrop_transfer_progress* progress) {
         auto* engine = static_cast<GroupEngine*>(context);
         if (progress == nullptr) {
@@ -424,6 +437,57 @@ void GroupEngine::control_callbacks(osdrop_mesh_callbacks& result) {
              .refused = refused,
              .caps_lock = caps_lock == 1});
     };
+}
+
+WindowPresenter& GroupEngine::presenter(void* context) {
+    return *static_cast<GroupEngine*>(context)->config_.windows;
+}
+
+void GroupEngine::window_callbacks(osdrop_mesh_callbacks& result) const {
+    if (config_.windows == nullptr) {
+        return;
+    }
+    result.window_opened = [](void* context, const std::uint8_t* device, std::uint32_t id,
+                              const osdrop_window_look* look, const char* app_name) {
+        presenter(context).opened(window_of(device, id), look_of(*look), app_name);
+    };
+    result.window_updated = [](void* context, const std::uint8_t* device, std::uint32_t id,
+                               const osdrop_window_look* look) {
+        presenter(context).updated(window_of(device, id), look_of(*look));
+    };
+    result.window_closed = [](void* context, const std::uint8_t* device, std::uint32_t id,
+                              std::uint8_t /*reason*/) {
+        presenter(context).closed(window_of(device, id));
+    };
+    result.window_cursor = [](void* context, const std::uint8_t* device, std::uint32_t id,
+                              std::uint8_t kind) {
+        presenter(context).cursor(window_of(device, id), static_cast<osdrop_cursor_kind>(kind));
+    };
+    result.window_frame = [](void* context, const std::uint8_t* device, std::uint32_t id,
+                             const osdrop_video_frame* frame) {
+        presenter(context).frame(window_of(device, id), std::span(frame->data, frame->size),
+                                 frame->keyframe == 1);
+    };
+}
+
+// Each fails only for a window that went away meanwhile.
+
+void GroupEngine::return_window(const ShownWindow& window, osdrop_window_return_reason reason) {
+    static_cast<void>(osdrop_mesh_return_window(mesh_, window.owner.data(), window.id, reason));
+}
+
+void GroupEngine::request_window_keyframe(const ShownWindow& window) {
+    static_cast<void>(osdrop_mesh_request_window_keyframe(mesh_, window.owner.data(), window.id));
+}
+
+void GroupEngine::set_window_presence(const ShownWindow& window,
+                                      const osdrop_window_presence& presence) {
+    static_cast<void>(
+        osdrop_mesh_set_window_presence(mesh_, window.owner.data(), window.id, &presence));
+}
+
+void GroupEngine::window_input(const ShownWindow& window, const osdrop_input& input) {
+    static_cast<void>(osdrop_mesh_window_input(mesh_, window.owner.data(), window.id, &input, 0));
 }
 
 void GroupEngine::drag_callbacks(osdrop_mesh_callbacks& result) {

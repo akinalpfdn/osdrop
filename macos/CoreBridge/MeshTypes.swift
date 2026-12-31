@@ -232,10 +232,6 @@ public enum MeshEvent: Sendable, Equatable {
     case sendArrived(DeviceID, sendID: UInt64, items: [ArrivingItem])
     /// A send from this Mac ended: the member's answer, or `.failed`.
     case sendFinished(DeviceID, sendID: UInt64, SendOutcome)
-    /// A window this computer shares came back: put it on this computer's own screen again.
-    case windowReturned(UInt32, WindowReturnReason)
-    /// Encode the shared window's current picture as a keyframe, also when it did not change.
-    case windowKeyframeNeeded(UInt32)
 }
 
 /// How files sent to one member ended.

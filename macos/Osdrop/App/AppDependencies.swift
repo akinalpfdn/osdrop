@@ -66,7 +66,12 @@ extension WindowServices {
             makeFinder: { AccessibilityWindowFinder() }, makeStaging: { VirtualDisplayStaging() },
             makePermission: { ScreenRecordingPermission() }, isTrusted: { AXIsProcessTrusted() },
             displays: { CGScreenDescriber.userDisplays().map { CGDisplayBounds($0) } },
-            captures: ScreenCaptureKitCaptureFactory(), encoders: VideoToolboxEncoderFactory())
+            captures: ScreenCaptureKitCaptureFactory(), encoders: VideoToolboxEncoderFactory(),
+            makeInput: {
+                WindowInput(
+                    injector: CGEventInjector(), capsLock: HIDCapsLock(), localInput: GlobalInputWatcher(),
+                    cursorLocation: { CGEventInjector.currentCursorLocation() })
+            }, makeCursorKinds: { SystemCursorKinds() })
     }
 }
 

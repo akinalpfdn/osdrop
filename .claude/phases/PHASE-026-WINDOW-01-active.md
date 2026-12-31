@@ -45,3 +45,9 @@ A window of a Mac app, sent from the menu, opens as a window on the PC and is us
   59 frames in a second of typing and answers a keyframe request while still. Its menu bar is 30 points high.
   Open: whether macOS moves the cursor when the display comes and goes (the mouse was probably touched; the test
   now counts physical movements).
+- 2026-12-31, input: messages 0x66-0x6A and WindowMotion, with a ledger of held keys and buttons per window in
+  `core`; the Mac injects them (`WindowInput`), and its own mouse and keyboard win.
+- 2026-12-31, PC: the window, its input and its picture are written (`windows/engine/src/{shown,video}`) and the
+  engine announces the windows feature, so the Mac's menu offers the PC. Checked on the Mac only: the engine links
+  with zig's mingw-w64 headers, and the portable tests carry a window, its frames and its input between two real
+  meshes. Open: the MSVC build and the first run on the PC, the app's icon, the switches for the permission.

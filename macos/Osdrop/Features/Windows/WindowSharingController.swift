@@ -12,6 +12,8 @@ struct WindowServices: Sendable {
     let displays: @MainActor @Sendable () -> [CGRect]
     let captures: any ScreenCaptureMaking
     let encoders: any VideoEncoderMaking
+    let makeInput: @MainActor @Sendable () -> WindowInput
+    let makeCursorKinds: @MainActor @Sendable () -> any CursorKindReading
 }
 
 /// Why a window was not sent, or came back by itself, as the menu explains it.
@@ -52,6 +54,10 @@ final class WindowSharingController {
         let slot: Int
         let pipeline: WindowPipeline
         var look: WindowLook
+
+        @MainActor var target: WindowInput.Target {
+            WindowInput.Target(window: window, frame: stage.frame, scale: stage.size.scale)
+        }
     }
 
     private(set) var windows: [SharedWindow] = []
@@ -64,6 +70,12 @@ final class WindowSharingController {
     private let nameOf: (DeviceID) -> String
     private let finder: any AppWindowFinding
     private let permission: any ScreenRecordingPermissionChecking
+    private let input: WindowInput
+    private let cursorKinds: any CursorKindReading
+    /// The window the other computer's cursor or keyboard is in, and the task reading its cursor.
+    private var used: UInt32?
+    private var cursorWatch: Task<Void, Never>?
+    private var events: Task<Void, Never>?
     @ObservationIgnored private lazy var staging = services.makeStaging()
     private var active: [UInt32: Active] = [:]
     /// Windows core gave back before `send` heard their ID.
@@ -77,6 +89,23 @@ final class WindowSharingController {
         self.nameOf = nameOf
         finder = services.makeFinder()
         permission = services.makePermission()
+        input = services.makeInput()
+        cursorKinds = services.makeCursorKinds()
+    }
+
+    func start() {
+        guard events == nil else { return }
+        events = Task { [weak self, stream = mesh.windowEvents] in
+            for await event in stream {
+                self?.handle(event)
+            }
+        }
+    }
+
+    func stop() {
+        bringAllBack()
+        events?.cancel()
+        events = nil
     }
 
     // MARK: - Commands
@@ -124,7 +153,63 @@ final class WindowSharingController {
 
     // MARK: - From core
 
-    func returned(_ id: UInt32, _ reason: WindowReturnReason) {
+    func handle(_ event: WindowEvent) {
+        switch event {
+        case .returned(let id, let reason):
+            returned(id, reason)
+        case .keyframeNeeded(let id):
+            active[id]?.pipeline.requestKeyframe()
+        case .presence(let id, let hovered, let keyboard):
+            presence(id, hovered: hovered, keyboard: keyboard)
+        case .input(let id, let event):
+            if used == id, let entry = active[id] {
+                input.apply(event, to: entry.target)
+            }
+        }
+    }
+
+    private func presence(_ id: UInt32, hovered: Bool, keyboard: Bool) {
+        guard let entry = active[id] else { return }
+        if hovered || keyboard {
+            if used != id {
+                input.end()  // the Mac has one cursor and one keyboard focus
+                used = id
+                watchCursor(over: id)
+            }
+            input.presence(hovered: hovered, keyboard: keyboard, on: entry.target)
+        } else if used == id {
+            leave()
+        }
+    }
+
+    /// The other computer's cursor and keyboard are in no window any more.
+    private func leave() {
+        input.end()
+        used = nil
+        cursorWatch?.cancel()
+        cursorWatch = nil
+    }
+
+    private func watchCursor(over id: UInt32) {
+        cursorWatch?.cancel()
+        cursorWatch = Task { [weak self] in
+            var last: WindowCursorKind?
+            while !Task.isCancelled {
+                guard let self else { return }
+                if let kind = cursorKinds.current(), kind != last {
+                    last = kind
+                    do throws(CoreError) {
+                        try await mesh.setWindowCursor(id, kind)
+                    } catch {
+                        Log.windows.info("A cursor was not sent: \(String(describing: error), privacy: .public)")
+                    }
+                }
+                try? await Task.sleep(for: Tunables.Windows.cursorCheckInterval)  // cancelled when it leaves
+            }
+        }
+    }
+
+    private func returned(_ id: UInt32, _ reason: WindowReturnReason) {
         guard let window = windows.first(where: { $0.id == id }) else {
             if isSending {
                 returnedEarly[id] = reason
@@ -133,10 +218,6 @@ final class WindowSharingController {
         }
         end(id, telling: nil)
         notice = Self.notice(for: reason, name: nameOf(window.device))
-    }
-
-    func keyframeNeeded(_ id: UInt32) {
-        active[id]?.pipeline.requestKeyframe()
     }
 
     // MARK: - Sending
@@ -261,6 +342,9 @@ final class WindowSharingController {
     private func end(_ id: UInt32, telling reason: WindowCloseReason?) {
         guard let entry = active.removeValue(forKey: id) else { return }
         windows.removeAll { $0.id == id }
+        if used == id {
+            leave()
+        }
         entry.window.stopFollowing()
         if reason != .appClosed {
             putBack(entry.window, to: entry.original)

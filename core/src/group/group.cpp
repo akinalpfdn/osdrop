@@ -467,6 +467,11 @@ bool Group::admits(const DeviceId& device, const protocol::ControlMessage& messa
             [&](const protocol::ButtonEvent& /*m*/) { return permissions.control; },
             [&](const protocol::ScrollEvent& /*m*/) { return permissions.control; },
             [&](const protocol::ReleaseAll& /*m*/) { return permissions.control; },
+            // Input into a window this computer shares is control of this computer.
+            [&](const protocol::WindowPresence& /*m*/) { return permissions.control; },
+            [&](const protocol::WindowKey& /*m*/) { return permissions.control; },
+            [&](const protocol::WindowButton& /*m*/) { return permissions.control; },
+            [&](const protocol::WindowScroll& /*m*/) { return permissions.control; },
             [&](const protocol::DragOffer& m) {
                 // A forwarded offer brings files from its source, which may be a third member.
                 const bool source_sends =
@@ -493,6 +498,12 @@ void Group::on_message(const DeviceId& device, const protocol::ControlMessage& m
 void Group::on_motion(const DeviceId& device, const protocol::PointerMotion& motion) {
     if (state_.roster.is_member(device) && state_.permissions_for(device).control) {
         next_.on_motion(device, motion);
+    }
+}
+
+void Group::on_window_motion(const DeviceId& device, const protocol::WindowMotion& motion) {
+    if (state_.roster.is_member(device) && state_.permissions_for(device).control) {
+        next_.on_window_motion(device, motion);
     }
 }
 

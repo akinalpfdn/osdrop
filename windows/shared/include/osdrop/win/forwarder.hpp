@@ -12,6 +12,7 @@
 
 #include <osdrop/osdrop.h>
 #include <osdrop/win/input_protocol.hpp>
+#include <osdrop/win/pointer.hpp>
 #include <osdrop/win/screens.hpp>
 
 #include <array>
@@ -23,20 +24,6 @@
 #include <vector>
 
 namespace osdrop::win {
-
-struct Pixel {
-    std::int32_t x = 0;
-    std::int32_t y = 0;
-    bool operator==(const Pixel&) const = default;
-};
-
-/// GetDoubleClickTime and SM_CXDOUBLECLK, SM_CYDOUBLECLK: a press continues a double click within
-/// the interval and the rectangle centred on the previous press.
-struct ClickSettings {
-    std::chrono::milliseconds interval{500};
-    std::int32_t width = 4;
-    std::int32_t height = 4;
-};
 
 /// One input for core; `ticks` is QueryPerformanceCounter when the hook saw it, 0 when not known.
 struct Forwarded {

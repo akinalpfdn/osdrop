@@ -253,6 +253,26 @@ typedef enum osdrop_window_return_reason {
     OSDROP_WINDOW_BUSY = 4,          /* it shows as many windows as it can */
     OSDROP_WINDOW_RETURN_REASON_MAX_ENUM = 0x7FFFFFFF
 } osdrop_window_return_reason;
+
+/* The cursor an app shows over a shared window; each computer draws its own (PROTOCOL.md
+ * "WindowCursor"). */
+typedef enum osdrop_cursor_kind {
+    OSDROP_CURSOR_HIDDEN = 0,
+    OSDROP_CURSOR_ARROW = 1,
+    OSDROP_CURSOR_TEXT = 2,
+    OSDROP_CURSOR_LINK = 3,
+    OSDROP_CURSOR_CROSSHAIR = 4,
+    OSDROP_CURSOR_NOT_ALLOWED = 5,
+    OSDROP_CURSOR_RESIZE_HORIZONTAL = 6,
+    OSDROP_CURSOR_RESIZE_VERTICAL = 7,
+    OSDROP_CURSOR_RESIZE_DIAGONAL_DOWN = 8, /* between top left and bottom right */
+    OSDROP_CURSOR_RESIZE_DIAGONAL_UP = 9,   /* between bottom left and top right */
+    OSDROP_CURSOR_MOVE = 10,
+    OSDROP_CURSOR_GRAB = 11,
+    OSDROP_CURSOR_GRABBING = 12,
+    OSDROP_CURSOR_WAIT = 13,
+    OSDROP_CURSOR_KIND_MAX_ENUM = 0x7FFFFFFF
+} osdrop_cursor_kind;
 /* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
 
 typedef struct osdrop_window_look {
@@ -261,6 +281,14 @@ typedef struct osdrop_window_look {
     uint16_t scale_percent; /* pixels per point, times 100: 100 to 500 */
     const char* title;      /* NUL-terminated UTF-8, 0 to 255 bytes */
 } osdrop_window_look;
+
+/* What a shown window has of this computer's input. */
+typedef struct osdrop_window_presence {
+    uint8_t hovered; /* 1 while the cursor is over the picture, or a button pressed there is held */
+    uint8_t keyboard;  /* 1 while the window has the keyboard */
+    uint8_t modifiers; /* held as it got the keyboard: bits 0 to 7 for HID usages 0xE0 to 0xE7 */
+    uint8_t caps_lock;
+} osdrop_window_presence;
 
 /* One encoded frame: an H.264 access unit in Annex B form. */
 typedef struct osdrop_video_frame {
@@ -567,6 +595,14 @@ typedef struct osdrop_mesh_callbacks {
     void (*window_returned)(void* context, uint32_t window_id, uint8_t reason);
     /* Encode the shared window's current picture as a keyframe, also when it did not change. */
     void (*window_keyframe_needed)(void* context, uint32_t window_id);
+    /*
+     * Input for the shared window, from the computer that shows it: positions are in 1/16 pixel of
+     * its picture, and otherwise as for `inject`. Every key and button that goes down comes up
+     * again, however the window ends. window_presence says whether the other computer's cursor is
+     * over the picture, and whether the window has its keyboard.
+     */
+    void (*window_presence)(void* context, uint32_t window_id, uint8_t hovered, uint8_t keyboard);
+    void (*window_input)(void* context, uint32_t window_id, const osdrop_input* input);
     /* The member `device_id` shows a window on this computer. `look` and `app_name` (UTF-8) are
      * valid during the call only. IDs are the member's own: two members may use the same one. */
     void (*window_opened)(void* context, const uint8_t* device_id, uint32_t window_id,
@@ -577,6 +613,9 @@ typedef struct osdrop_mesh_callbacks {
      * to show windows was turned off. */
     void (*window_closed)(void* context, const uint8_t* device_id, uint32_t window_id,
                           uint8_t reason);
+    /* The cursor to show over the window: an osdrop_cursor_kind. */
+    void (*window_cursor)(void* context, const uint8_t* device_id, uint32_t window_id,
+                          uint8_t kind);
     /* The window's next frame, in order; its data is valid during the call only. */
     void (*window_frame)(void* context, const uint8_t* device_id, uint32_t window_id,
                          const osdrop_video_frame* frame);
@@ -873,6 +912,21 @@ osdrop_result osdrop_mesh_send_window_frame(osdrop_mesh* mesh, uint32_t window_i
                                             const osdrop_video_frame* frame);
 osdrop_result osdrop_mesh_close_window(osdrop_mesh* mesh, uint32_t window_id,
                                        osdrop_window_close_reason reason);
+/* The cursor the app shows over the window; call it whenever it may have changed. */
+osdrop_result osdrop_mesh_set_window_cursor(osdrop_mesh* mesh, uint32_t window_id,
+                                            osdrop_cursor_kind kind);
+/*
+ * On the computer that shows the window: its input. osdrop_mesh_set_window_presence reports the
+ * cursor and keyboard whenever they, or Caps Lock, change; osdrop_mesh_window_input an event
+ * captured `age_us` ago (POINTER, KEY, BUTTON or SCROLL, in 1/16 pixel of the picture). Both return
+ * at once; input for a window that is not shown (any more) is dropped.
+ */
+osdrop_result osdrop_mesh_set_window_presence(osdrop_mesh* mesh, const uint8_t* device_id,
+                                              uint32_t window_id,
+                                              const osdrop_window_presence* presence);
+osdrop_result osdrop_mesh_window_input(osdrop_mesh* mesh, const uint8_t* device_id,
+                                       uint32_t window_id, const osdrop_input* input,
+                                       uint64_t age_us);
 /* On the computer that shows the window: give it back, or ask for a keyframe after the decoder
  * failed. NOT_FOUND for a window that is not shown (any more). */
 osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,

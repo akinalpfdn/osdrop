@@ -258,6 +258,25 @@ def video_nack(ranges: list[tuple[int, int]], window_id: int = 3, count: int | N
                    + b"".join(u16(first) + u16(length) for first, length in ranges))
 
 
+def window_presence(flags: int = 0b11, modifiers: int = 0, locks: int = 0, window_id: int = 3,
+                    reserved: int = 0) -> bytes:
+    return control(0x66, u32(window_id) + u8(flags) + u8(modifiers) + u8(locks) + u8(reserved))
+
+
+def window_key(page: int = 7, usage: int = 0x04, action: int = 1, window_id: int = 3, reserved: int = 0) -> bytes:
+    return control(0x67, u32(window_id) + u16(page) + u16(usage) + u8(action) + u8(reserved))
+
+
+def window_button(button: int = 0, action: int = 1, click_count: int = 1, window_id: int = 3, reserved: int = 0,
+                  x: int = 1_600, y: int = 3_200) -> bytes:
+    return control(0x68, u32(window_id) + u8(button) + u8(action) + u8(click_count) + u8(reserved) + coords(x, y))
+
+
+def window_scroll(unit: int = 1, phase: int = 0, momentum: int = 0, window_id: int = 3, reserved: int = 0) -> bytes:
+    return control(0x69, u32(window_id) + u8(unit) + u8(phase) + u8(momentum) + u8(reserved) + i32(0) + i32(-256)
+                   + coords(8_000, 6_400))
+
+
 def control_fixtures() -> list[Fixture]:
     v, e = "valid", "error"
     edge = COORD_LIMIT
@@ -388,6 +407,17 @@ def control_fixtures() -> list[Fixture]:
         Fixture("control/video_nack.bin", "control", v, 0x65, "two gaps", video_nack([(1, 1), (5, 12)])),
         Fixture("control/video_nack_largest.bin", "control", v, 0x65, "32 ranges, one covering a whole frame",
                 video_nack([(0, MAX_FRAGMENTS)] + [(4095, 1)] * 31)),
+        Fixture("control/window_presence_both.bin", "control", v, 0x66,
+                "cursor and keyboard, Control held, Caps Lock on", window_presence(modifiers=1, locks=1)),
+        Fixture("control/window_presence_none.bin", "control", v, 0x66, "neither cursor nor keyboard",
+                window_presence(0)),
+        Fixture("control/window_key.bin", "control", v, 0x67, "key A down in a window", window_key()),
+        Fixture("control/window_button_outside.bin", "control", v, 0x68, "left button up left of the picture",
+                window_button(action=2, x=-160)),
+        Fixture("control/window_scroll.bin", "control", v, 0x69, "one line up", window_scroll()),
+        Fixture("control/window_cursor_hidden.bin", "control", v, 0x6A, "no cursor", control(0x6A, u32(3) + u8(0))),
+        Fixture("control/window_cursor_wait.bin", "control", v, 0x6A, "the last cursor kind",
+                control(0x6A, u32(3) + u8(13))),
         Fixture("control/clipboard_text_image.bin", "control", v, 0x40, "text, HTML and an image",
                 clipboard([clip_format(1, 1_204), clip_format(3, 5_310), clip_format(4, 2_400_000)])),
         Fixture("control/clipboard_all_formats.bin", "control", v, 0x40, "every format",
@@ -715,6 +745,27 @@ def control_fixtures() -> list[Fixture]:
                 video_nack([(1, 1)], count=2)),
         Fixture("malformed/video_nack_reserved.bin", "control", e, VALUE_OUT_OF_RANGE, "reserved is 1",
                 video_nack([(1, 1)], reserved=b"\x00\x00\x01")),
+        Fixture("malformed/window_presence_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "window_id 0",
+                window_presence(window_id=0)),
+        Fixture("malformed/window_presence_flag_bit_2.bin", "control", e, VALUE_OUT_OF_RANGE, "unknown flag",
+                window_presence(4)),
+        Fixture("malformed/window_presence_modifiers.bin", "control", e, VALUE_OUT_OF_RANGE,
+                "modifiers without the keyboard", window_presence(1, modifiers=2)),
+        Fixture("malformed/window_presence_lock_bit_1.bin", "control", e, VALUE_OUT_OF_RANGE, "unknown lock",
+                window_presence(locks=2)),
+        Fixture("malformed/window_key_usage_0.bin", "control", e, VALUE_OUT_OF_RANGE, "usage 0", window_key(usage=0)),
+        Fixture("malformed/window_key_page_8.bin", "control", e, VALUE_OUT_OF_RANGE, "usage page 8",
+                window_key(page=8)),
+        Fixture("malformed/window_button_32.bin", "control", e, VALUE_OUT_OF_RANGE, "button 32", window_button(32)),
+        Fixture("malformed/window_button_clicks_0.bin", "control", e, VALUE_OUT_OF_RANGE, "click_count 0",
+                window_button(click_count=0)),
+        Fixture("malformed/window_button_x_outside.bin", "control", e, VALUE_OUT_OF_RANGE, "x one past 2^28",
+                window_button(x=COORD_LIMIT + 1)),
+        Fixture("malformed/window_scroll_unit_3.bin", "control", e, VALUE_OUT_OF_RANGE, "unit 3", window_scroll(3)),
+        Fixture("malformed/window_scroll_cut.bin", "control", e, TRUNCATED, "position cut short",
+                window_scroll()[:-1]),
+        Fixture("malformed/window_cursor_14.bin", "control", e, VALUE_OUT_OF_RANGE, "cursor kind 14",
+                control(0x6A, u32(3) + u8(14))),
 
         # ClipboardAnnounce.
         Fixture("malformed/clipboard_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "clip_id 0",
@@ -746,6 +797,10 @@ def pointer_motion(control_id: int = 7, x: int = -1_600, y: int = 4_816, sequenc
     return datagram(0x02, sequence, u32(control_id) + coords(x, y) + u64(5_000_123_456))
 
 
+def window_motion(window_id: int = 3, x: int = 1_600, y: int = 4_816) -> bytes:
+    return datagram(0x03, 1_235, u32(window_id) + coords(x, y) + u64(5_000_123_456))
+
+
 def input_fixtures() -> list[Fixture]:
     v, e = "valid", "error"
     return [
@@ -754,6 +809,7 @@ def input_fixtures() -> list[Fixture]:
         Fixture("input/pointer_motion_last_sequence.bin", "input", v, 0x02,
                 "largest sequence, coordinates at the limits",
                 pointer_motion(x=COORD_LIMIT, y=-COORD_LIMIT, sequence=2 ** 64 - 1)),
+        Fixture("input/window_motion.bin", "input", v, 0x03, "WindowMotion", window_motion()),
 
         Fixture("malformed/input_empty.bin", "input", e, TRUNCATED, "empty input", b""),
         Fixture("malformed/input_header_cut.bin", "input", e, TRUNCATED, "header cut at 8 bytes",
@@ -762,8 +818,8 @@ def input_fixtures() -> list[Fixture]:
                 datagram(0x01, 0, INPUT_TOKEN, magic=b"OE")),
         Fixture("malformed/input_version_0.bin", "input", e, UNSUPPORTED_VERSION, "version 0",
                 datagram(0x01, 0, INPUT_TOKEN, version=0)),
-        Fixture("malformed/input_unknown_type.bin", "input", e, UNKNOWN_TYPE, "type 0x03",
-                datagram(0x03, 0, INPUT_TOKEN)),
+        Fixture("malformed/input_unknown_type.bin", "input", e, UNKNOWN_TYPE, "type 0x04",
+                datagram(0x04, 0, INPUT_TOKEN)),
         Fixture("malformed/input_too_large.bin", "input", e, TOO_LARGE, "1185-byte plaintext datagram",
                 input_hello() + bytes(MAX_INPUT_PLAINTEXT + 1 - len(input_hello()))),
         Fixture("malformed/input_hello_short_token.bin", "input", e, TRUNCATED, "15-byte token",
@@ -776,6 +832,10 @@ def input_fixtures() -> list[Fixture]:
                 pointer_motion(control_id=0)),
         Fixture("malformed/pointer_motion_x_outside.bin", "input", e, VALUE_OUT_OF_RANGE, "x one past 2^28",
                 pointer_motion(x=COORD_LIMIT + 1)),
+        Fixture("malformed/window_motion_window_0.bin", "input", e, VALUE_OUT_OF_RANGE, "window_id 0",
+                window_motion(0)),
+        Fixture("malformed/window_motion_y_outside.bin", "input", e, VALUE_OUT_OF_RANGE, "y one past 2^28",
+                window_motion(y=COORD_LIMIT + 1)),
         Fixture("malformed/pointer_motion_cut.bin", "input", e, TRUNCATED, "capture time cut short",
                 pointer_motion()[:-1]),
     ]

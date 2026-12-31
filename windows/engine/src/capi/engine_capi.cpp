@@ -4,6 +4,7 @@
 #include "drag/loopback.hpp"
 #include "input/input_bridge.hpp"
 #include "screens/monitors.hpp"
+#include "shown/window_host.hpp"
 #include "store/dpapi_store.hpp"
 
 #include <osdrop/engine.h>
@@ -468,10 +469,12 @@ win::DeviceIdBytes read_id(const std::uint8_t* bytes) {
 
 } // namespace
 
-/// The C handle: storage, DNS-SD, the clipboard and the shell's callback outlive the group engine
-/// that uses them, so they are declared first.
+/// The C handle: storage, DNS-SD, the clipboard, shared windows and the shell's callback outlive
+/// the group engine that uses them, so they are declared first.
 struct osdrop_engine {
-    osdrop_engine(osdrop_engine_callback callback, void* context) : events(callback, context) {}
+    osdrop_engine(osdrop_engine_callback callback, void* context)
+        : events(callback, context),
+          windows([this](const char* message) { events.log(OSDROP_LOG_INFO, message); }) {}
     ~osdrop_engine() {
         try {
             if (drag) {
@@ -480,6 +483,7 @@ struct osdrop_engine {
             if (input) {
                 input->stop(); // its thread calls the group engine: it stops before it goes
             }
+            windows.stop();   // its threads call the group engine
             clipboard.stop(); // its thread runs the group's clipboard work: it stops first
         } catch (...) {
             std::terminate(); // only joining can throw: unrecoverable
@@ -494,6 +498,7 @@ struct osdrop_engine {
     osdrop::engine::DnsSdDiscovery discovery;
     osdrop::engine::WinClipboard clipboard;
     CallbackEvents events;
+    osdrop::engine::shown::WindowHost windows;
     std::unique_ptr<osdrop::engine::InputBridge> input;
     std::unique_ptr<osdrop::engine::drag::Loopback> loopback;
     std::unique_ptr<DragBridge> drag;
@@ -547,12 +552,14 @@ osdrop_result osdrop_engine_create(const osdrop_engine_config* config,
          .clipboard = &engine->clipboard,
          .shares_clipboard = config->shares_clipboard == 1,
          .clipboard_limits = limits,
+         .windows = &engine->windows,
          .downloads = downloads_folder()},
         engine->store, engine->discovery, engine->events);
     if (!group) {
         return group.error();
     }
     engine->group = std::move(group.value());
+    engine->windows.start(*engine->group);
     if (engine->group->set_input_settings(config->input) != OSDROP_OK) {
         engine->events.log(OSDROP_LOG_WARNING, "The stored input settings were refused");
     }

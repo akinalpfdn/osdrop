@@ -85,6 +85,7 @@ protocol MeshDriving: ControlDriving, TransferDriving, WindowDriving {
 actor CoreMesh: MeshDriving {
     nonisolated let events: AsyncStream<MeshEvent>
     nonisolated let control: AsyncStream<ControlEvent>
+    nonisolated let windowEvents: AsyncStream<WindowEvent>
     nonisolated let transferWatch: any TransferFollowing
     nonisolated let deviceID: DeviceID
     nonisolated let listenPort: UInt16
@@ -95,6 +96,7 @@ actor CoreMesh: MeshDriving {
         self.mesh = mesh
         events = mesh.events
         control = mesh.control
+        windowEvents = mesh.windows
         transferWatch = mesh.transfers
         deviceID = mesh.deviceID
         listenPort = mesh.listenPort
@@ -215,6 +217,10 @@ actor CoreMesh: MeshDriving {
     }
 
     func updateWindow(_ id: UInt32, _ look: WindowLook) throws(CoreError) { try mesh.updateWindow(id, look) }
+
+    func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) throws(CoreError) {
+        try mesh.setWindowCursor(id, kind)
+    }
 
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) throws(CoreError) {
         try mesh.closeWindow(id, reason)

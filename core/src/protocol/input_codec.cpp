@@ -22,6 +22,10 @@ Check validate(const PointerMotion& m) {
     return m.control_id != 0 && is_point(m.x, m.y) ? ok() : fail(Error::ValueOutOfRange);
 }
 
+Check validate(const WindowMotion& m) {
+    return m.window_id != 0 && is_point(m.x, m.y) ? ok() : fail(Error::ValueOutOfRange);
+}
+
 Expected<InputMessage, Error> read_body(std::uint8_t type, Reader& r) {
     using Body = Expected<InputMessage, Error>;
     switch (static_cast<InputType>(type)) {
@@ -35,6 +39,13 @@ Expected<InputMessage, Error> read_body(std::uint8_t type, Reader& r) {
     case InputType::PointerMotion: {
         PointerMotion m;
         if (!r.u32(m.control_id) || !r.i32(m.x) || !r.i32(m.y) || !r.u64(m.capture_time_us)) {
+            return Body::failure(Error::Truncated);
+        }
+        return m;
+    }
+    case InputType::WindowMotion: {
+        WindowMotion m;
+        if (!r.u32(m.window_id) || !r.i32(m.x) || !r.i32(m.y) || !r.u64(m.capture_time_us)) {
             return Body::failure(Error::Truncated);
         }
         return m;
@@ -93,7 +104,11 @@ Expected<std::vector<std::uint8_t>, Error> encode_input(const InputDatagram& dat
             if constexpr (std::is_same_v<Message, InputHello>) {
                 w.bytes(m.input_token);
             } else {
-                w.u32(m.control_id);
+                if constexpr (std::is_same_v<Message, PointerMotion>) {
+                    w.u32(m.control_id);
+                } else {
+                    w.u32(m.window_id);
+                }
                 w.i32(m.x);
                 w.i32(m.y);
                 w.u64(m.capture_time_us);

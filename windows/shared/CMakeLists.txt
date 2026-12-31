@@ -21,7 +21,8 @@ add_library(osdrop_win_shared STATIC
     src/screens.cpp
     src/sent_files.cpp
     src/txt_mapping.cpp
-    src/wheel.cpp)
+    src/wheel.cpp
+    src/window_view.cpp)
 add_library(osdrop::win_shared ALIAS osdrop_win_shared)
 
 target_include_directories(osdrop_win_shared PUBLIC include)
@@ -51,7 +52,8 @@ if(OSDROP_CORE_BUILD_TESTS)
         tests/screens_test.cpp
         tests/sent_files_test.cpp
         tests/txt_mapping_test.cpp
-        tests/wheel_test.cpp)
+        tests/wheel_test.cpp
+        tests/window_view_test.cpp)
     target_link_libraries(osdrop_win_shared_tests PRIVATE osdrop::win_shared osdrop::warnings GTest::gtest_main)
     set_target_properties(osdrop_win_shared_tests PROPERTIES CXX_EXTENSIONS OFF)
     include(GoogleTest)

@@ -951,3 +951,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** macOS does not keep a display that touches the others in one point only, or the text of large windows is too soft.
 
 ---
+
+## 2026-12-31 — A shared window on the PC: its input, its cursor and how its picture is drawn
+**Chosen:** The window's input has messages of its own (0x66–0x69, WindowMotion) and a ledger of what is down on the owner. The cursor travels as one of 14 kinds, and each computer draws its own. The PC's window opens in front without the keyboard, at the size it has on the Mac. Its picture is converted at its own size and scaled by Direct2D. Osplay's decoder and viewer drawing are copied from its commit `a0dba1ad486dbf2fa960b6812551500795c9023a`, without its overlay, statistics and cursor pictures.
+**Alternatives:** Reusing Enter and the control layer for a window; sending the cursor's picture; scaling in the video processor; a WPF window with the picture inside.
+**Why:** Control means one controller and one endpoint with a captured cursor; a window has neither, and several can be open. System cursors follow the PC's own size and theme. The video processor's scaler differs between drivers and softens text. The engine's thread is per-monitor DPI aware, which the WPF shell is not.
+**Trade-offs:** An app's own cursor pictures show as an arrow, and Windows has no grabbing hand. When the picture changes size, the PC asks for one more keyframe, because the news and the frames travel apart.
+**Revisit if:** Text is too soft in a window that is not shown pixel for pixel, or apps with their own cursors turn out to matter.
+
+---

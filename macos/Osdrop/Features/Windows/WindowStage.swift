@@ -30,6 +30,8 @@ struct StageSize: Equatable {
 protocol WindowStage: AnyObject {
     var displayID: CGDirectDisplayID { get }
     var size: StageSize { get }
+    /// The whole display, which the picture shows, in global display coordinates.
+    var frame: CGRect { get }
     /// Where the window goes: the display without its menu bar, in global display coordinates.
     var windowFrame: CGRect { get }
     /// Removes the display. macOS moves windows still on it to another display.
@@ -71,7 +73,8 @@ final class VirtualDisplayStaging: WindowStaging {
                 try DisplayCorner.place(display.displayID, at: origin)
             }
             let frame = try await visibleFrame(of: display.displayID, size: points)
-            return DisplayStage(display: display, size: size, windowFrame: frame)
+            return DisplayStage(
+                display: display, size: size, frame: CGDisplayBounds(display.displayID), windowFrame: frame)
         } catch {
             display.destroy()
             throw error
@@ -138,13 +141,15 @@ final class VirtualDisplayStaging: WindowStaging {
 @MainActor
 private final class DisplayStage: WindowStage {
     let size: StageSize
+    let frame: CGRect
     let windowFrame: CGRect
     let displayID: CGDirectDisplayID
     private let display: any VirtualDisplayHandle
 
-    init(display: any VirtualDisplayHandle, size: StageSize, windowFrame: CGRect) {
+    init(display: any VirtualDisplayHandle, size: StageSize, frame: CGRect, windowFrame: CGRect) {
         self.display = display
         self.size = size
+        self.frame = frame
         self.windowFrame = windowFrame
         displayID = display.displayID
     }

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -280,6 +281,198 @@ TEST_F(SharedWindowsTest, AStillWindowLetsTheMeshSleep) {
     network.run_for(std::chrono::seconds(2)); // the last fragment's repeats are over
     EXPECT_EQ(owner().windows->next_wakeup(), osdrop::TimePoint::max());
     EXPECT_EQ(viewer().windows->next_wakeup(), osdrop::TimePoint::max());
+}
+
+// --- Input ---------------------------------------------------------------------------------------
+
+struct WindowInputTest : SharedWindowsTest {
+    std::uint32_t id = 0;
+
+    void SetUp() override {
+        SharedWindowsTest::SetUp();
+        id = share();
+    }
+    void presence(bool hovered, bool keyboard, std::uint8_t modifiers = 0, bool caps = false) {
+        ASSERT_TRUE(viewer()
+                        .windows
+                        ->set_presence(shown_id(id),
+                                       {.hovered = hovered,
+                                        .keyboard = keyboard,
+                                        .modifiers = modifiers,
+                                        .locks = caps ? protocol::kCapsLock : std::uint8_t{0}})
+                        .has_value());
+        settle();
+    }
+    void input(const osdrop::control::Injection& event) {
+        ASSERT_TRUE(viewer().windows->input(shown_id(id), event, network.now).has_value());
+        settle();
+    }
+    void key(std::uint16_t usage, protocol::KeyAction action) {
+        input(protocol::KeyEvent{.usage = usage, .action = action});
+    }
+    void button(protocol::ButtonAction action, std::int32_t x) {
+        input(protocol::ButtonEvent{
+            .button = 0, .action = action, .click_count = 1, .x = x, .y = 32});
+    }
+    void settle() {
+        viewer().mesh.flush(network.now);
+        network.run_for(milliseconds(3));
+    }
+    /// What reached the owner's app since the last call, as short text.
+    std::vector<std::string> arrived() {
+        std::vector<std::string> text;
+        for (const auto& event : std::exchange(owner().windows_observer.inputs, {})) {
+            if (const auto* move = std::get_if<osdrop::control::MoveCursor>(&event)) {
+                text.push_back("move " + std::to_string(move->position.x));
+            } else if (const auto* pressed = std::get_if<protocol::KeyEvent>(&event)) {
+                text.push_back((pressed->action == protocol::KeyAction::Up ? "key up " : "key ") +
+                               std::to_string(pressed->usage));
+            } else if (const auto* clicked = std::get_if<protocol::ButtonEvent>(&event)) {
+                text.push_back(
+                    (clicked->action == protocol::ButtonAction::Up ? "button up " : "button ") +
+                    std::to_string(clicked->x));
+            } else if (const auto* caps = std::get_if<osdrop::control::SetCapsLock>(&event)) {
+                text.emplace_back(caps->on ? "caps on" : "caps off");
+            } else {
+                text.emplace_back("scroll");
+            }
+        }
+        return text;
+    }
+    using Texts = std::vector<std::string>;
+};
+
+TEST_F(WindowInputTest, InputReachesTheWindowWhileTheCursorAndKeyboardAreThere) {
+    key(4, protocol::KeyAction::Down);
+    input(osdrop::control::MoveCursor{.position = {.x = 5, .y = 5}});
+    button(protocol::ButtonAction::Down, 5);
+    EXPECT_EQ(arrived(), Texts{}) << "the window has neither yet";
+
+    presence(true, false);
+    input(osdrop::control::MoveCursor{.position = {.x = 16, .y = 5}});
+    button(protocol::ButtonAction::Down, 32);
+    button(protocol::ButtonAction::Up, 32);
+    input(protocol::ScrollEvent{.dy = 256, .x = 1, .y = 1});
+    key(4, protocol::KeyAction::Down);
+    EXPECT_EQ(arrived(), (Texts{"move 16", "button 32", "button up 32", "scroll"}));
+
+    presence(true, true, 0, true);
+    key(4, protocol::KeyAction::Down);
+    key(4, protocol::KeyAction::Repeat);
+    key(4, protocol::KeyAction::Up);
+    key(4, protocol::KeyAction::Up);
+    EXPECT_EQ(arrived(), (Texts{"caps on", "key 4", "key 4", "key up 4"}));
+    EXPECT_EQ(owner().windows_observer.presences,
+              (std::vector<std::pair<bool, bool>>{{true, false}, {true, true}}));
+}
+
+TEST_F(WindowInputTest, EverythingHeldIsReleasedOnEveryWayOut) {
+    const Texts released{"key up 5", "key up 4", "button up 48"};
+    const auto hold = [&] {
+        presence(true, true);
+        key(4, protocol::KeyAction::Down);
+        key(5, protocol::KeyAction::Down);
+        button(protocol::ButtonAction::Down, 32);
+        input(osdrop::control::MoveCursor{.position = {.x = 48, .y = 5}});
+        static_cast<void>(arrived());
+    };
+    hold();
+    presence(false, false);
+    EXPECT_EQ(arrived(), released) << "the window lost both";
+
+    hold();
+    presence(true, false);
+    EXPECT_EQ(arrived(), (Texts{"key up 5", "key up 4"})) << "only the keyboard left";
+    presence(false, false);
+    EXPECT_EQ(arrived(), (Texts{"button up 48"}));
+
+    hold();
+    osdrop::group::Permissions no_control;
+    no_control.control = false;
+    ASSERT_TRUE(owner()
+                    .group->set_permissions(viewer().mesh.device_id(), no_control, network.now)
+                    .has_value());
+    EXPECT_EQ(arrived(), released) << "the permission was withdrawn";
+    presence(true, true);
+    key(4, protocol::KeyAction::Down);
+    EXPECT_EQ(arrived(), Texts{});
+    ASSERT_TRUE(
+        owner().group->set_permissions(viewer().mesh.device_id(), {}, network.now).has_value());
+
+    hold();
+    ASSERT_TRUE(owner().windows->close(id, WindowCloseReason::BroughtBack).has_value());
+    EXPECT_EQ(arrived(), released) << "the owner took the window back";
+    owner().mesh.flush(network.now);
+
+    id = share();
+    hold();
+    ASSERT_TRUE(viewer()
+                    .windows->return_window(shown_id(id), WindowReturnReason::ClosedByUser)
+                    .has_value());
+    settle();
+    EXPECT_EQ(arrived(), released) << "the viewer gave it back";
+
+    id = share();
+    hold();
+    network.break_connection(network.open_links().begin()->first);
+    EXPECT_EQ(arrived(), released) << "the session ended";
+    EXPECT_EQ(owner().windows_observer.presences.back(), std::pair(false, false));
+}
+
+TEST_F(WindowInputTest, ASilentViewerHoldsNothingAndContinuesWhenItIsBack) {
+    presence(true, true);
+    key(4, protocol::KeyAction::Down);
+    static_cast<void>(arrived());
+    viewer().frozen = true;
+    network.run_for(milliseconds(900));
+    EXPECT_EQ(arrived(), Texts{"key up 4"});
+    EXPECT_EQ(owner().windows_observer.presences.back(), std::pair(false, false));
+
+    viewer().frozen = false;
+    network.run_for(milliseconds(900));
+    key(5, protocol::KeyAction::Down);
+    const Texts after = arrived();
+    ASSERT_FALSE(after.empty());
+    EXPECT_EQ(after.back(), "key 5") << "the window still has the keyboard";
+}
+
+TEST_F(WindowInputTest, TheCursorKindIsSentWhenItChanges) {
+    for (const auto kind :
+         {protocol::CursorKind::Text, protocol::CursorKind::Text, protocol::CursorKind::Arrow}) {
+        ASSERT_TRUE(owner().windows->set_cursor(id, kind).has_value());
+        owner().mesh.flush(network.now);
+        network.run_for(milliseconds(3));
+    }
+    EXPECT_EQ(viewer().windows_observer.cursors,
+              (std::vector{protocol::CursorKind::Text, protocol::CursorKind::Arrow}));
+}
+
+TEST(WindowShortcuts, ControlAndCommandSwapBetweenAMacAndAPc) {
+    for (const auto viewer_platform : {protocol::Platform::Windows, protocol::Platform::MacOS}) {
+        SimulatedMeshNetwork network;
+        osdrop::test::form_group(network, 2, {protocol::Platform::MacOS, viewer_platform});
+        auto& owner = network.node(0);
+        auto& viewer = network.node(1);
+        const auto id = owner.windows->share(viewer.mesh.device_id(), kLook, "App");
+        ASSERT_TRUE(id.has_value());
+        owner.mesh.flush(network.now);
+        network.run_for(milliseconds(5));
+        const window::ShownWindowId shown{.owner = owner.mesh.device_id(), .window_id = id.value()};
+        // Ctrl is held as the window gets the keyboard; then C.
+        ASSERT_TRUE(
+            viewer.windows->set_presence(shown, {.hovered = true, .keyboard = true, .modifiers = 1})
+                .has_value());
+        ASSERT_TRUE(
+            viewer.windows->input(shown, protocol::KeyEvent{.usage = 6}, network.now).has_value());
+        viewer.mesh.flush(network.now);
+        network.run_for(milliseconds(5));
+        const auto& inputs = owner.windows_observer.inputs;
+        ASSERT_EQ(inputs.size(), 3U); // Caps Lock, the modifier, C
+        const bool swaps = viewer_platform == protocol::Platform::Windows;
+        EXPECT_EQ(std::get<protocol::KeyEvent>(inputs[1]).usage, swaps ? 0xE3 : 0xE0)
+            << "Ctrl+C on a PC copies as Command+C";
+        EXPECT_EQ(std::get<protocol::KeyEvent>(inputs[2]).usage, 6);
+    }
 }
 
 } // namespace

@@ -85,6 +85,8 @@ public:
     virtual void on_message(const protocol::ControlMessage& message) = 0;
     /// The newest pointer position; older and repeated datagrams never arrive here.
     virtual void on_motion(const protocol::PointerMotion& motion) = 0;
+    /// The newest cursor position over a window this computer shares; as on_motion.
+    virtual void on_window_motion(const protocol::WindowMotion& motion) = 0;
     /// A piece of a shared window's picture, in any order; its payload is valid only during the
     /// call.
     virtual void on_video(const protocol::VideoFragment& fragment) = 0;
@@ -142,6 +144,9 @@ public:
                                              TimePoint now);
     /// One pointer position over the input socket; Established only.
     [[nodiscard]] Status<Error> send_motion(const protocol::PointerMotion& motion, TimePoint now);
+    /// As send_motion, over a window the peer shares; only to a peer that shares one.
+    [[nodiscard]] Status<Error> send_window_motion(const protocol::WindowMotion& motion,
+                                                   TimePoint now);
     /// A piece of a shared window's picture over the input socket; Established only, and only to a
     /// peer that announced kFeatureWindows.
     [[nodiscard]] Status<Error> send_video(const protocol::VideoFragment& fragment, TimePoint now);
@@ -241,6 +246,7 @@ private:
     std::uint64_t next_sequence_ = 0;
     std::uint64_t next_video_sequence_ = 0;
     std::optional<std::uint64_t> last_motion_sequence_;
+    std::optional<std::uint64_t> last_window_motion_sequence_;
     std::array<std::uint8_t, protocol::kMaxDatagramSize> datagram_{};
 
     TimePoint connected_at_;

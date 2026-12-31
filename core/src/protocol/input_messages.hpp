@@ -18,6 +18,7 @@ namespace osdrop::protocol {
 enum class InputType : std::uint8_t {
     InputHello = 0x01,
     PointerMotion = 0x02,
+    WindowMotion = 0x03,
 };
 
 struct InputHello {
@@ -35,7 +36,17 @@ struct PointerMotion {
     bool operator==(const PointerMotion&) const = default;
 };
 
-using InputMessage = std::variant<InputHello, PointerMotion>;
+/// The viewer's cursor over a shared window (protocol minor 2).
+struct WindowMotion {
+    static constexpr InputType kType = InputType::WindowMotion;
+    std::uint32_t window_id = 0;
+    std::int32_t x = 0; ///< 1/16 pixel of the window's picture
+    std::int32_t y = 0;
+    std::uint64_t capture_time_us = 0;
+    bool operator==(const WindowMotion&) const = default;
+};
+
+using InputMessage = std::variant<InputHello, PointerMotion, WindowMotion>;
 
 struct InputDatagram {
     std::uint64_t sequence = 0;

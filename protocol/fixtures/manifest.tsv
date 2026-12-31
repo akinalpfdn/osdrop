@@ -62,6 +62,13 @@ control/window_return_busy.bin	control	valid	99	WindowReturn: busy
 control/keyframe_request.bin	control	valid	100	KeyframeRequest
 control/video_nack.bin	control	valid	101	two gaps
 control/video_nack_largest.bin	control	valid	101	32 ranges, one covering a whole frame
+control/window_presence_both.bin	control	valid	102	cursor and keyboard, Control held, Caps Lock on
+control/window_presence_none.bin	control	valid	102	neither cursor nor keyboard
+control/window_key.bin	control	valid	103	key A down in a window
+control/window_button_outside.bin	control	valid	104	left button up left of the picture
+control/window_scroll.bin	control	valid	105	one line up
+control/window_cursor_hidden.bin	control	valid	106	no cursor
+control/window_cursor_wait.bin	control	valid	106	the last cursor kind
 control/clipboard_text_image.bin	control	valid	64	text, HTML and an image
 control/clipboard_all_formats.bin	control	valid	64	every format
 malformed/control_empty.bin	control	error	3	empty input
@@ -224,6 +231,18 @@ malformed/video_nack_empty_range.bin	control	error	8	a range of 0 fragments
 malformed/video_nack_past_end.bin	control	error	8	a range past fragment 4095
 malformed/video_nack_cut.bin	control	error	3	fewer ranges than counted
 malformed/video_nack_reserved.bin	control	error	8	reserved is 1
+malformed/window_presence_id_0.bin	control	error	8	window_id 0
+malformed/window_presence_flag_bit_2.bin	control	error	8	unknown flag
+malformed/window_presence_modifiers.bin	control	error	8	modifiers without the keyboard
+malformed/window_presence_lock_bit_1.bin	control	error	8	unknown lock
+malformed/window_key_usage_0.bin	control	error	8	usage 0
+malformed/window_key_page_8.bin	control	error	8	usage page 8
+malformed/window_button_32.bin	control	error	8	button 32
+malformed/window_button_clicks_0.bin	control	error	8	click_count 0
+malformed/window_button_x_outside.bin	control	error	8	x one past 2^28
+malformed/window_scroll_unit_3.bin	control	error	8	unit 3
+malformed/window_scroll_cut.bin	control	error	3	position cut short
+malformed/window_cursor_14.bin	control	error	8	cursor kind 14
 malformed/clipboard_id_0.bin	control	error	8	clip_id 0
 malformed/clipboard_no_formats.bin	control	error	8	format_count 0
 malformed/clipboard_6_formats.bin	control	error	8	format_count 6
@@ -233,17 +252,20 @@ malformed/clipboard_reserved_set.bin	control	error	8	reserved byte is 1
 input/input_hello.bin	input	valid	1	InputHello
 input/pointer_motion.bin	input	valid	2	PointerMotion, negative x
 input/pointer_motion_last_sequence.bin	input	valid	2	largest sequence, coordinates at the limits
+input/window_motion.bin	input	valid	3	WindowMotion
 malformed/input_empty.bin	input	error	3	empty input
 malformed/input_header_cut.bin	input	error	3	header cut at 8 bytes
 malformed/input_bad_magic.bin	input	error	4	magic is OE
 malformed/input_version_0.bin	input	error	5	version 0
-malformed/input_unknown_type.bin	input	error	6	type 0x03
+malformed/input_unknown_type.bin	input	error	6	type 0x04
 malformed/input_too_large.bin	input	error	10	1185-byte plaintext datagram
 malformed/input_hello_short_token.bin	input	error	3	15-byte token
 malformed/input_hello_trailing.bin	input	error	7	17 bytes after the header
 malformed/input_hello_zero_token.bin	input	error	8	token all zeros
 malformed/pointer_motion_control_0.bin	input	error	8	control_id 0
 malformed/pointer_motion_x_outside.bin	input	error	8	x one past 2^28
+malformed/window_motion_window_0.bin	input	error	8	window_id 0
+malformed/window_motion_y_outside.bin	input	error	8	y one past 2^28
 malformed/pointer_motion_cut.bin	input	error	3	capture time cut short
 video/fragment_keyframe.bin	video	valid	16	first of three, keyframe with codec config
 video/fragment_last.bin	video	valid	16	one-byte last fragment of the largest frame

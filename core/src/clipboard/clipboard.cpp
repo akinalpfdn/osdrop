@@ -173,6 +173,10 @@ void Clipboard::on_motion(const DeviceId& device, const protocol::PointerMotion&
     next_.on_motion(device, motion);
 }
 
+void Clipboard::on_window_motion(const DeviceId& device, const protocol::WindowMotion& motion) {
+    next_.on_window_motion(device, motion);
+}
+
 void Clipboard::on_video(const DeviceId& device, const protocol::VideoFragment& fragment) {
     next_.on_video(device, fragment);
 }

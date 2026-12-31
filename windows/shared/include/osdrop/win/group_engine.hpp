@@ -10,6 +10,7 @@
 #include <osdrop/win/expected.hpp>
 #include <osdrop/win/network_drag.hpp>
 #include <osdrop/win/sent_files.hpp>
+#include <osdrop/win/shown_windows.hpp>
 
 #include <array>
 #include <cstdint>
@@ -204,7 +205,7 @@ inline constexpr std::uint32_t kAvailableFeatures =
     OSDROP_FEATURE_TAKES_CONTROL | OSDROP_FEATURE_CLIPBOARD | OSDROP_FEATURE_FILES |
     OSDROP_FEATURE_DRAG_SOURCE | OSDROP_FEATURE_DRAG_TARGET;
 
-class GroupEngine final : public drag::DragTransfers {
+class GroupEngine final : public drag::DragTransfers, public WindowOwnerLink {
 public:
     struct Config {
         std::string device_name; ///< 1 to 64 bytes of UTF-8
@@ -216,6 +217,9 @@ public:
         ClipboardLimits clipboard_limits{};
         /// What this computer announces to the members (OSDROP_FEATURE_* bits).
         std::uint32_t features = kAvailableFeatures;
+        /// Shows other computers' windows, and outlives the engine; none: windows are not taken,
+        /// and OSDROP_FEATURE_WINDOWS is not announced.
+        WindowPresenter* windows = nullptr;
         /// Where files phones send arrive (Downloads); empty: sends are declined.
         std::filesystem::path downloads;
     };
@@ -303,6 +307,12 @@ public:
             const std::filesystem::path& folder,
             const std::weak_ptr<drag::TransferSink>& sink) override;
     void cancel(std::uint64_t transfer_id) override;
+    // WindowOwnerLink: other computers' windows shown here.
+    void return_window(const ShownWindow& window, osdrop_window_return_reason reason) override;
+    void request_window_keyframe(const ShownWindow& window) override;
+    void set_window_presence(const ShownWindow& window,
+                             const osdrop_window_presence& presence) override;
+    void window_input(const ShownWindow& window, const osdrop_input& input) override;
     /// The shared clipboard; null without a ClipboardHost. Its copied() runs on the clipboard
     /// thread.
     [[nodiscard]] ClipboardSync* clipboard() { return clipboard_.get(); }
@@ -325,6 +335,10 @@ private:
     /// Core's callbacks for the cursor and keyboard across computers, and for drags.
     static void control_callbacks(osdrop_mesh_callbacks& result);
     static void drag_callbacks(osdrop_mesh_callbacks& result);
+    /// Core's callbacks for windows shown here.
+    void window_callbacks(osdrop_mesh_callbacks& result) const;
+    /// The presenter of the engine a callback is for; only called when there is one.
+    static WindowPresenter& presenter(void* context);
     /// Core's callbacks for files a phone sends.
     static void send_callbacks(osdrop_mesh_callbacks& result);
     /// The name of a dragged or sent item, from the names kept as it was offered.

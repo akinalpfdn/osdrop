@@ -38,6 +38,8 @@ public final class Mesh: Sendable {
     public let events: AsyncStream<MeshEvent>
     /// Input control, apart from `events` so injection never waits behind other events.
     public let control: AsyncStream<ControlEvent>
+    /// The windows this computer shares, apart from the others for the same reason.
+    public let windows: AsyncStream<WindowEvent>
     /// Transfers by their ID, followed without the main thread.
     public let transfers: TransferWatch
     public let deviceID: DeviceID
@@ -52,8 +54,11 @@ public final class Mesh: Sendable {
     public init(_ configuration: Configuration) throws(CoreError) {
         let (events, continuation) = AsyncStream.makeStream(of: MeshEvent.self)
         let (control, controlContinuation) = AsyncStream.makeStream(of: ControlEvent.self)
+        let (windows, windowContinuation) = AsyncStream.makeStream(of: WindowEvent.self)
         let transfers = TransferWatch()
-        let box = MeshCallbackBox(continuation: continuation, control: controlContinuation, transfers: transfers)
+        let box = MeshCallbackBox(
+            continuation: continuation, control: controlContinuation, windows: windowContinuation,
+            transfers: transfers)
         var created: OpaquePointer?
         let groupState = configuration.groupState ?? []
         let layoutState = configuration.layoutState ?? []
@@ -82,17 +87,20 @@ public final class Mesh: Sendable {
         if let error = CoreError(result: result) {
             continuation.finish()
             controlContinuation.finish()
+            windowContinuation.finish()
             throw error
         }
         guard let created else {
             continuation.finish()
             controlContinuation.finish()
+            windowContinuation.finish()
             throw .internalFailure
         }
         var port: UInt16 = 0
         _ = osdrop_mesh_listen_port(created, &port)
         self.events = events
         self.control = control
+        self.windows = windows
         self.transfers = transfers
         self.box = box
         self.handle = MeshHandle(created)
@@ -104,6 +112,7 @@ public final class Mesh: Sendable {
         handle.destroy()
         box.continuation.finish()
         box.control.finish()
+        box.windows.finish()
     }
 
     /// The group to advertise; `nil` in no group.
@@ -467,14 +476,16 @@ private final class MeshHandle: @unchecked Sendable {
 private final class MeshCallbackBox: Sendable {
     let continuation: AsyncStream<MeshEvent>.Continuation
     let control: AsyncStream<ControlEvent>.Continuation
+    let windows: AsyncStream<WindowEvent>.Continuation
     let transfers: TransferWatch
 
     init(
         continuation: AsyncStream<MeshEvent>.Continuation, control: AsyncStream<ControlEvent>.Continuation,
-        transfers: TransferWatch
+        windows: AsyncStream<WindowEvent>.Continuation, transfers: TransferWatch
     ) {
         self.continuation = continuation
         self.control = control
+        self.windows = windows
         self.transfers = transfers
     }
 
@@ -639,10 +650,17 @@ private final class MeshCallbackBox: Sendable {
                 .sendArrived(deviceID(device), sendID: sendID, items: arriving))
         }
         callbacks.window_returned = { context, id, reason in
-            MeshCallbackBox.from(context)?.continuation.yield(.windowReturned(id, WindowReturnReason(reason)))
+            MeshCallbackBox.from(context)?.windows.yield(.returned(id, WindowReturnReason(reason)))
         }
         callbacks.window_keyframe_needed = { context, id in
-            MeshCallbackBox.from(context)?.continuation.yield(.windowKeyframeNeeded(id))
+            MeshCallbackBox.from(context)?.windows.yield(.keyframeNeeded(id))
+        }
+        callbacks.window_presence = { context, id, hovered, keyboard in
+            MeshCallbackBox.from(context)?.windows.yield(.presence(id, hovered: hovered == 1, keyboard: keyboard == 1))
+        }
+        callbacks.window_input = { context, id, input in
+            guard let input = input?.pointee else { return }
+            MeshCallbackBox.from(context)?.windows.yield(.input(id, ControlInput(input)))
         }
         callbacks.send_finished = { context, device, sendID, outcome in
             guard let device else { return }

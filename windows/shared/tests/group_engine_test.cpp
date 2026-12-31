@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -296,15 +298,17 @@ private:
 /// One Windows computer with its own fakes.
 struct Computer {
     explicit Computer(std::uint64_t seed, std::string name,
-                      osdrop::win::ClipboardHost* clipboard_host = nullptr)
-        : random_state(seed), clipboard(clipboard_host) {
+                      osdrop::win::ClipboardHost* clipboard_host = nullptr,
+                      osdrop::win::WindowPresenter* window_presenter = nullptr)
+        : random_state(seed), clipboard(clipboard_host), windows(window_presenter) {
         engine = start(std::move(name));
     }
     std::unique_ptr<GroupEngine> start(std::string name) {
         auto created = GroupEngine::create(
             {.device_name = std::move(name),
              .random = osdrop_random_source{.fill = fill, .context = &random_state},
-             .clipboard = clipboard},
+             .clipboard = clipboard,
+             .windows = windows},
             store, discovery, events);
         EXPECT_TRUE(created.has_value());
         return created ? std::move(created.value()) : nullptr;
@@ -312,6 +316,7 @@ struct Computer {
 
     std::uint64_t random_state;
     osdrop::win::ClipboardHost* clipboard;
+    osdrop::win::WindowPresenter* windows;
     MemoryStore store;
     FakeDiscovery discovery;
     RecordingEvents events;
@@ -486,6 +491,190 @@ TEST(GroupEngine, ACopyOnOnePcIsWrittenToAnothersClipboard) {
         pc_clipboard.stop();
         laptop_clipboard.stop();
     }
+}
+
+/// Notes what it is told, as text.
+class Notes {
+public:
+    void add(std::string note) {
+        {
+            const std::scoped_lock lock(mutex_);
+            notes_.push_back(std::move(note));
+        }
+        changed_.notify_all();
+    }
+    /// Waits until `note` came; the test names what is missing otherwise.
+    ::testing::AssertionResult has(const std::string& note) {
+        std::unique_lock lock(mutex_);
+        if (changed_.wait_for(lock, std::chrono::seconds(5),
+                              [&] { return std::ranges::count(notes_, note) > 0; })) {
+            return ::testing::AssertionSuccess();
+        }
+        auto result = ::testing::AssertionFailure() << "no \"" << note << "\" among:";
+        for (const std::string& other : notes_) {
+            result << "\n  " << other;
+        }
+        return result;
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::vector<std::string> notes_;
+};
+
+DeviceIdBytes owner_id(const osdrop_mesh* mesh) {
+    DeviceIdBytes id{};
+    EXPECT_EQ(osdrop_mesh_device_id(mesh, id.data()), OSDROP_OK);
+    return id;
+}
+
+class NotingPresenter final : public osdrop::win::WindowPresenter {
+public:
+    Notes notes;
+    std::atomic<std::uint32_t> last_id{0};
+
+    void opened(const osdrop::win::ShownWindow& window, const osdrop::win::ShownLook& look,
+                const std::string& app_name) override {
+        last_id = window.id;
+        notes.add("opened " + app_name + ": " + text_of(look));
+    }
+    void updated(const osdrop::win::ShownWindow& /*window*/,
+                 const osdrop::win::ShownLook& look) override {
+        notes.add("updated " + text_of(look));
+    }
+    void closed(const osdrop::win::ShownWindow& /*window*/) override { notes.add("closed"); }
+    void cursor(const osdrop::win::ShownWindow& /*window*/, osdrop_cursor_kind kind) override {
+        notes.add("cursor " + std::to_string(kind));
+    }
+    void frame(const osdrop::win::ShownWindow& /*window*/, std::span<const std::uint8_t> annexb,
+               bool keyframe) override {
+        notes.add((keyframe ? "keyframe " : "frame ") + std::to_string(annexb.size()));
+    }
+
+private:
+    static std::string text_of(const osdrop::win::ShownLook& look) {
+        return look.title + " " + std::to_string(look.pixel_width) + "x" +
+               std::to_string(look.pixel_height) + " " + std::to_string(look.scale_percent) + "%";
+    }
+};
+
+/// Another computer, as its own app uses core: it shares windows.
+class WindowOwner {
+public:
+    explicit WindowOwner(std::uint64_t seed) : random_state_(seed) {
+        const osdrop_random_source random{.fill = fill, .context = &random_state_};
+        std::array<std::uint8_t, OSDROP_KEY_SIZE> secret{};
+        std::array<std::uint8_t, OSDROP_KEY_SIZE> key{};
+        EXPECT_EQ(osdrop_identity_generate(&random, secret.data(), key.data()), OSDROP_OK);
+        osdrop_mesh_config config{};
+        config.secret_key = secret.data();
+        config.device_name = "Mac";
+        config.platform = OSDROP_PLATFORM_MACOS;
+        config.max_transfer_streams = 1;
+        osdrop_mesh_callbacks callbacks{};
+        callbacks.context = this;
+        callbacks.pairing_code = [](void* context, std::uint64_t connection, std::uint32_t,
+                                    const osdrop_peer*) {
+            self(context).connection_ = connection;
+            self(context).notes.add("code");
+        };
+        callbacks.peer_connected = [](void* context, const osdrop_peer*, std::uint32_t features) {
+            self(context).notes.add((features & OSDROP_FEATURE_WINDOWS) != 0
+                                        ? "connected, shows windows"
+                                        : "connected");
+        };
+        callbacks.window_returned = [](void* context, std::uint32_t, std::uint8_t reason) {
+            self(context).notes.add("returned " + std::to_string(reason));
+        };
+        callbacks.window_keyframe_needed = [](void* context, std::uint32_t) {
+            self(context).notes.add("keyframe needed");
+        };
+        callbacks.window_presence = [](void* context, std::uint32_t, std::uint8_t hovered,
+                                       std::uint8_t keyboard) {
+            self(context).notes.add("presence " + std::to_string(hovered) +
+                                    std::to_string(keyboard));
+        };
+        callbacks.window_input = [](void* context, std::uint32_t, const osdrop_input* input) {
+            self(context).notes.add("input " + std::to_string(input->kind) + " at " +
+                                    std::to_string(input->x) + "," + std::to_string(input->y));
+        };
+        EXPECT_EQ(osdrop_mesh_create(&config, &random, &callbacks, &mesh_), OSDROP_OK);
+    }
+    ~WindowOwner() { osdrop_mesh_destroy(mesh_); }
+    WindowOwner(const WindowOwner&) = delete;
+    WindowOwner& operator=(const WindowOwner&) = delete;
+    WindowOwner(WindowOwner&&) = delete;
+    WindowOwner& operator=(WindowOwner&&) = delete;
+
+    void pair_with(Computer& pc) {
+        std::uint64_t connection = 0;
+        ASSERT_EQ(osdrop_mesh_pair(mesh_, "127.0.0.1", pc.engine->info().listen_port, &connection),
+                  OSDROP_OK);
+        ASSERT_TRUE(notes.has("code"));
+        ASSERT_TRUE(pc.events.wait_for([&] { return pc.events.codes_unlocked() > 0; }));
+        ASSERT_EQ(osdrop_mesh_confirm_pairing(mesh_, connection_, 1), OSDROP_OK);
+        ASSERT_EQ(pc.engine->confirm_pairing(pc.events.code()->first, true), OSDROP_OK);
+        ASSERT_TRUE(notes.has("connected, shows windows"));
+    }
+    [[nodiscard]] osdrop_mesh* mesh() const { return mesh_; }
+
+    Notes notes;
+
+private:
+    static WindowOwner& self(void* context) { return *static_cast<WindowOwner*>(context); }
+
+    std::uint64_t random_state_;
+    std::atomic<std::uint64_t> connection_{0};
+    osdrop_mesh* mesh_ = nullptr;
+};
+
+TEST(GroupEngine, ShowsAWindowOfAnotherComputerAndSendsItsInputBack) {
+    NotingPresenter presenter;
+    Computer pc(8, "PC", nullptr, &presenter);
+    WindowOwner mac(9);
+    ASSERT_NO_FATAL_FAILURE(mac.pair_with(pc));
+
+    osdrop_window_look look{
+        .pixel_width = 1800, .pixel_height = 1200, .scale_percent = 200, .title = "notes.txt"};
+    std::uint32_t id = 0;
+    const auto device = pc.engine->info().device_id;
+    ASSERT_TRUE(wait_until([&] {
+        return osdrop_mesh_share_window(mac.mesh(), device.data(), &look, "TextEdit", &id) ==
+               OSDROP_OK;
+    }));
+    EXPECT_TRUE(presenter.notes.has("opened TextEdit: notes.txt 1800x1200 200%"));
+    look.title = "";
+    look.pixel_width = 1000;
+    EXPECT_EQ(osdrop_mesh_update_window(mac.mesh(), id, &look), OSDROP_OK);
+    EXPECT_TRUE(presenter.notes.has("updated  1000x1200 200%"));
+    EXPECT_EQ(osdrop_mesh_set_window_cursor(mac.mesh(), id, OSDROP_CURSOR_TEXT), OSDROP_OK);
+    EXPECT_TRUE(presenter.notes.has("cursor 2"));
+
+    const Bytes picture(5000, 0x5A);
+    osdrop_video_frame frame{};
+    frame.data = picture.data();
+    frame.size = picture.size();
+    frame.keyframe = 1;
+    EXPECT_EQ(osdrop_mesh_send_window_frame(mac.mesh(), id, &frame), OSDROP_OK);
+    EXPECT_TRUE(presenter.notes.has("keyframe 5000"));
+
+    const osdrop::win::ShownWindow window{.owner = owner_id(mac.mesh()), .id = presenter.last_id};
+    pc.engine->set_window_presence(window,
+                                   {.hovered = 1, .keyboard = 1, .modifiers = 0, .caps_lock = 0});
+    EXPECT_TRUE(mac.notes.has("presence 11"));
+    osdrop_input press{};
+    press.kind = OSDROP_INPUT_BUTTON;
+    press.action = 1;
+    press.click_count = 1;
+    press.x = 160;
+    press.y = 320;
+    pc.engine->window_input(window, press);
+    EXPECT_TRUE(mac.notes.has("input " + std::to_string(OSDROP_INPUT_BUTTON) + " at 160,320"));
+    pc.engine->request_window_keyframe(window);
+    EXPECT_TRUE(mac.notes.has("keyframe needed"));
+    pc.engine->return_window(window, OSDROP_WINDOW_CLOSED_BY_USER);
+    EXPECT_TRUE(mac.notes.has("returned " + std::to_string(OSDROP_WINDOW_CLOSED_BY_USER)));
 }
 
 osdrop_monitor one_monitor(std::uint8_t key) {

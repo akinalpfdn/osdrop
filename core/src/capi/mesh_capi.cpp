@@ -32,6 +32,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -120,6 +121,36 @@ osdrop::Expected<control::Input, Error> to_physical_input(const osdrop_input& in
     default:
         return Result::failure(Error::InvalidArgument);
     }
+}
+
+/// Input in a shown window, checked: as physical input, but where it happens.
+osdrop::Expected<control::Injection, Error> to_window_input(const osdrop_input& input) {
+    using Result = osdrop::Expected<control::Injection, Error>;
+    const auto checked = to_physical_input(input);
+    if (!checked) {
+        return Result::failure(checked.error());
+    }
+    if (const auto* key = std::get_if<control::KeyInput>(&checked.value())) {
+        return Result(protocol::KeyEvent{
+            .page = key->key.page, .usage = key->key.usage, .action = key->action});
+    }
+    if (const auto* button = std::get_if<control::ButtonInput>(&checked.value())) {
+        return Result(protocol::ButtonEvent{.button = button->button,
+                                            .action = button->action,
+                                            .click_count = button->click_count,
+                                            .x = input.x,
+                                            .y = input.y});
+    }
+    if (const auto* scroll = std::get_if<control::ScrollInput>(&checked.value())) {
+        return Result(protocol::ScrollEvent{.unit = scroll->unit,
+                                            .phase = scroll->phase,
+                                            .momentum = scroll->momentum,
+                                            .dx = scroll->dx,
+                                            .dy = scroll->dy,
+                                            .x = input.x,
+                                            .y = input.y});
+    }
+    return Result(control::MoveCursor{.position = {.x = input.x, .y = input.y}});
 }
 
 /// An event for the platform to inject, as the C API carries it.
@@ -311,6 +342,7 @@ public:
         }
         if (windows_ != nullptr) {
             windows_->set_window_sources(state.window_sources());
+            windows_->set_controllers(state.controllers());
         }
         if (callbacks_.group_changed != nullptr) {
             const std::vector<std::uint8_t> bytes = group::encode_state(state);
@@ -378,6 +410,8 @@ public:
                     const protocol::ControlMessage& /*message*/) override {}
     void on_motion(const mesh::DeviceId& /*device*/,
                    const protocol::PointerMotion& /*motion*/) override {}
+    void on_window_motion(const mesh::DeviceId& /*device*/,
+                          const protocol::WindowMotion& /*motion*/) override {}
     void on_video(const mesh::DeviceId& /*device*/,
                   const protocol::VideoFragment& /*fragment*/) override {}
     void on_transfer_opened(const mesh::DeviceId& /*device*/, std::uint32_t /*stream*/) override {}
@@ -597,6 +631,25 @@ public:
     void on_keyframe_needed(std::uint32_t window_id) override {
         if (callbacks_.window_keyframe_needed != nullptr) {
             callbacks_.window_keyframe_needed(callbacks_.context, window_id);
+        }
+    }
+    void on_window_presence(std::uint32_t window_id, bool hovered, bool keyboard) override {
+        if (callbacks_.window_presence != nullptr) {
+            callbacks_.window_presence(callbacks_.context, window_id,
+                                       static_cast<std::uint8_t>(hovered),
+                                       static_cast<std::uint8_t>(keyboard));
+        }
+    }
+    void on_window_input(std::uint32_t window_id, const control::Injection& injection) override {
+        if (callbacks_.window_input != nullptr) {
+            const osdrop_input input = to_input(injection);
+            callbacks_.window_input(callbacks_.context, window_id, &input);
+        }
+    }
+    void on_window_cursor(const window::ShownWindowId& id, protocol::CursorKind kind) override {
+        if (callbacks_.window_cursor != nullptr) {
+            callbacks_.window_cursor(callbacks_.context, id.owner.data(), id.window_id,
+                                     static_cast<std::uint8_t>(kind));
         }
     }
     void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
@@ -848,6 +901,8 @@ static_assert(OSDROP_WINDOW_BROUGHT_BACK ==
               OSDROP_WINDOW_APP_CLOSED ==
                   static_cast<int>(protocol::WindowCloseReason::AppClosed) &&
               OSDROP_WINDOW_CLOSE_FAILED == static_cast<int>(protocol::WindowCloseReason::Failed));
+static_assert(OSDROP_CURSOR_HIDDEN == static_cast<int>(protocol::CursorKind::Hidden) &&
+              OSDROP_CURSOR_WAIT == static_cast<int>(protocol::CursorKind::Wait));
 static_assert(
     OSDROP_WINDOW_CLOSED_BY_USER == static_cast<int>(protocol::WindowReturnReason::ClosedByUser) &&
     OSDROP_WINDOW_NOT_PERMITTED == static_cast<int>(protocol::WindowReturnReason::NotPermitted) &&
@@ -927,8 +982,8 @@ osdrop_result osdrop_mesh_create(const osdrop_mesh_config* config,
     if ((config->features & protocol::kFeatureWindows) == 0) {
         window_tunables.max_shown = 0; // a member that opens one anyway gets it back
     }
-    handle->windows = std::make_unique<window::SharedWindows>(window_tunables, handle->observer,
-                                                              handle->observer);
+    handle->windows = std::make_unique<window::SharedWindows>(mesh_config.platform, window_tunables,
+                                                              handle->observer, handle->observer);
     handle->control = std::make_unique<control::Control>(
         self, mesh_config.platform, control::ControlTunables{}, handle->observer, handle->observer,
         handle->observer, *handle->windows);
@@ -1435,8 +1490,10 @@ osdrop_result osdrop_mesh_set_input_settings(osdrop_mesh* mesh,
     applied.push.immediate = settings->immediate == 1;
     applied.crossing_modifiers = settings->crossing_modifiers;
     control::Control& input_layer = *mesh->control;
-    mesh->node->run([&input_layer, applied](mesh::Mesh& node_mesh, TimePoint now) {
+    window::SharedWindows& windows = *mesh->windows;
+    mesh->node->run([&input_layer, &windows, applied](mesh::Mesh& node_mesh, TimePoint now) {
         input_layer.set_settings(applied);
+        windows.set_modifier_mapping(applied.modifier_mapping);
         node_mesh.flush(now);
     });
     return OSDROP_OK;
@@ -1664,6 +1721,61 @@ osdrop_result osdrop_mesh_close_window(osdrop_mesh* mesh, uint32_t window_id,
     return on_windows(*mesh, [&](window::SharedWindows& windows) {
         return windows.close(window_id, static_cast<protocol::WindowCloseReason>(reason));
     });
+}
+
+osdrop_result osdrop_mesh_set_window_cursor(osdrop_mesh* mesh, uint32_t window_id,
+                                            osdrop_cursor_kind kind) {
+    if (mesh == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    if (kind < OSDROP_CURSOR_HIDDEN || kind > OSDROP_CURSOR_WAIT) {
+        return OSDROP_ERROR_VALUE_OUT_OF_RANGE;
+    }
+    return on_windows(*mesh, [&](window::SharedWindows& windows) {
+        return windows.set_cursor(window_id, static_cast<protocol::CursorKind>(kind));
+    });
+}
+
+osdrop_result osdrop_mesh_set_window_presence(osdrop_mesh* mesh, const uint8_t* device_id,
+                                              uint32_t window_id,
+                                              const osdrop_window_presence* presence) {
+    if (mesh == nullptr || device_id == nullptr || presence == nullptr || presence->hovered > 1 ||
+        presence->keyboard > 1 || presence->caps_lock > 1) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const window::ShownWindowId id{.owner = read_id(device_id), .window_id = window_id};
+    const protocol::WindowPresence reported{.window_id = window_id,
+                                            .hovered = presence->hovered == 1,
+                                            .keyboard = presence->keyboard == 1,
+                                            .modifiers = presence->modifiers,
+                                            .locks = presence->caps_lock == 1 ? protocol::kCapsLock
+                                                                              : std::uint8_t{0}};
+    mesh->node->run(
+        [&windows = *mesh->windows, id, reported](mesh::Mesh& node_mesh, TimePoint now) {
+            static_cast<void>(windows.set_presence(id, reported)); // the window may be gone already
+            node_mesh.flush(now);
+        });
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_mesh_window_input(osdrop_mesh* mesh, const uint8_t* device_id,
+                                       uint32_t window_id, const osdrop_input* input,
+                                       uint64_t age_us) {
+    if (mesh == nullptr || device_id == nullptr || input == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    auto event = to_window_input(*input);
+    if (!event) {
+        return to_result(event.error());
+    }
+    const window::ShownWindowId id{.owner = read_id(device_id), .window_id = window_id};
+    const TimePoint captured = osdrop::Clock::now() - osdrop::Microseconds(age_us);
+    mesh->node->run([&windows = *mesh->windows, id, event = event.value(),
+                     captured](mesh::Mesh& node_mesh, TimePoint now) {
+        static_cast<void>(windows.input(id, event, captured)); // likewise
+        node_mesh.flush(now);
+    });
+    return OSDROP_OK;
 }
 
 osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,

@@ -80,7 +80,35 @@ public enum WindowReturnReason: Sendable, Equatable {
     }
 }
 
+/// The cursor an app shows over a shared window; each computer draws its own.
+public enum WindowCursorKind: UInt8, Sendable, CaseIterable {
+    case hidden = 0
+    case arrow, text, link, crosshair, notAllowed
+    case resizeHorizontal, resizeVertical
+    /// Between top left and bottom right, and between bottom left and top right.
+    case resizeDiagonalDown, resizeDiagonalUp
+    case move, grab, grabbing, wait
+}
+
+/// What happens to the windows this computer shares, by their ID.
+public enum WindowEvent: Sendable, Equatable {
+    /// The window came back: put it on this computer's own screen again.
+    case returned(UInt32, WindowReturnReason)
+    /// Encode the window's current picture as a keyframe, also when it did not change.
+    case keyframeNeeded(UInt32)
+    /// The other computer's cursor is over the picture; the window has its keyboard.
+    case presence(UInt32, hovered: Bool, keyboard: Bool)
+    /// Input to inject into the window. Positions are in 1/16 pixel of its picture, and every key
+    /// and button that goes down comes up again, however the window ends.
+    case input(UInt32, ControlInput)
+}
+
 extension Mesh {
+    /// The cursor the app shows over a shared window; core sends it when it changes.
+    public func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) throws(CoreError) {
+        try check(withHandle { osdrop_mesh_set_window_cursor($0, id, osdrop_cursor_kind(UInt32(kind.rawValue))) })
+    }
+
     /// Shows a window of this computer on the connected member `device`: the window's ID.
     /// `.unsupportedVersion` when its Osdrop is too old, `.notPermitted` when it does not take this
     /// computer's windows, `.peerBusy` when this computer shares as many as it can.

@@ -58,6 +58,9 @@ public:
     void on_responsive(bool responsive) override { responsiveness.push_back(responsive); }
     void on_message(const protocol::ControlMessage& /*message*/) override {}
     void on_motion(const protocol::PointerMotion& /*motion*/) override {}
+    void on_window_motion(const protocol::WindowMotion& motion) override {
+        window_motions.push_back(motion.x);
+    }
     void on_video(const protocol::VideoFragment& fragment) override {
         videos.emplace_back(fragment.frame_id,
                             std::vector(fragment.payload.begin(), fragment.payload.end()));
@@ -89,6 +92,7 @@ public:
     std::optional<protocol::Capabilities> peer_capabilities;
     std::optional<Error> close_reason;
     std::vector<std::uint32_t> codes;
+    std::vector<std::int32_t> window_motions; ///< x
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> videos;
     bool established = false;
     std::vector<bool> responsiveness;
@@ -379,6 +383,21 @@ TEST(SessionEngine, VideoArrivesInAnyOrderAndOnlyOnce) {
     EXPECT_EQ(pair.listener.videos[1].first, 0U);
     EXPECT_EQ(pair.listener.videos[1].second, payload);
     EXPECT_EQ(pair.listener.engine.stats().datagrams_rejected, 1U) << "the replay";
+}
+
+TEST(SessionEngine, OnlyTheNewestMotionOverAWindowArrives) {
+    Pair pair;
+    pair.connect();
+    for (const std::int32_t x : {1, 2, 3}) {
+        ASSERT_TRUE(pair.dialer.engine
+                        .send_window_motion({.window_id = 1, .x = x, .y = 0, .capture_time_us = 1},
+                                            pair.now)
+                        .has_value());
+    }
+    std::swap(pair.dialer.datagrams[1], pair.dialer.datagrams[2]);
+    pair.pump();
+    EXPECT_EQ(pair.listener.window_motions, (std::vector<std::int32_t>{1, 3}));
+    EXPECT_EQ(pair.listener.engine.stats().stale_motion_dropped, 1U);
 }
 
 TEST(SessionEngine, VideoIsNotSentToAPeerThatDoesNotShowWindows) {

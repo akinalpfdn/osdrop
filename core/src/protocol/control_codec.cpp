@@ -292,6 +292,31 @@ Check validate(const VideoNack& m) {
     return range(m.window_id != 0 && in_range(m.ranges.size(), 1, kMaxNackRanges) && ranges_ok);
 }
 
+Check validate(const WindowPresence& m) {
+    // Without the keyboard no modifier counts, so there is one way to write it.
+    return range(m.window_id != 0 && (m.keyboard || m.modifiers == 0) &&
+                 (m.locks & ~kKnownLocks) == 0);
+}
+
+Check validate(const WindowKey& m) {
+    return range(m.window_id != 0 && (m.page == kKeyboardPage || m.page == kConsumerPage) &&
+                 m.usage != 0 && enum_in(m.action, 1, 3));
+}
+
+Check validate(const WindowButton& m) {
+    return range(m.window_id != 0 && m.button <= kMaxButton && enum_in(m.action, 1, 2) &&
+                 m.click_count != 0 && is_point(m.x, m.y));
+}
+
+Check validate(const WindowScroll& m) {
+    return range(m.window_id != 0 && enum_in(m.unit, 1, 2) && enum_in(m.phase, 0, 5) &&
+                 enum_in(m.momentum, 0, 3) && is_point(m.x, m.y));
+}
+
+Check validate(const WindowCursor& m) {
+    return range(m.window_id != 0 && enum_in(m.kind, 0, 13));
+}
+
 // --- Decoding ------------------------------------------------------------------------------------
 // Readers fail with Truncated when the input ends, check counts before allocating, and report a
 // reserved field or flag bit that is not 0 as ValueOutOfRange once the whole body is read.
@@ -685,6 +710,60 @@ Decoded read_video_nack(BodyReader& b) {
     return finish(b, std::move(m));
 }
 
+constexpr std::uint8_t kPresenceHovered = 1U << 0U;
+constexpr std::uint8_t kPresenceKeyboard = 1U << 1U;
+
+Decoded read_window_presence(BodyReader& b) {
+    WindowPresence m;
+    std::uint8_t flags = 0;
+    if (!b.raw().u32(m.window_id) || !b.flags(kPresenceHovered | kPresenceKeyboard, flags) ||
+        !b.raw().u8(m.modifiers) || !b.raw().u8(m.locks) || !b.reserved(1)) {
+        return decode_failure(Error::Truncated);
+    }
+    m.hovered = (flags & kPresenceHovered) != 0;
+    m.keyboard = (flags & kPresenceKeyboard) != 0;
+    return finish(b, m);
+}
+
+Decoded read_window_key(BodyReader& b) {
+    WindowKey m;
+    Reader& r = b.raw();
+    if (!r.u32(m.window_id) || !r.u16(m.page) || !r.u16(m.usage) || !b.enumeration(m.action) ||
+        !b.reserved(1)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_window_button(BodyReader& b) {
+    WindowButton m;
+    Reader& r = b.raw();
+    if (!r.u32(m.window_id) || !r.u8(m.button) || !b.enumeration(m.action) ||
+        !r.u8(m.click_count) || !b.reserved(1) || !r.i32(m.x) || !r.i32(m.y)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_window_scroll(BodyReader& b) {
+    WindowScroll m;
+    Reader& r = b.raw();
+    if (!r.u32(m.window_id) || !b.enumeration(m.unit) || !b.enumeration(m.phase) ||
+        !b.enumeration(m.momentum) || !b.reserved(1) || !r.i32(m.dx) || !r.i32(m.dy) ||
+        !r.i32(m.x) || !r.i32(m.y)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_window_cursor(BodyReader& b) {
+    WindowCursor m;
+    if (!b.raw().u32(m.window_id) || !b.enumeration(m.kind)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
 Decoded read_body(std::uint8_t type, BodyReader& b) {
     switch (static_cast<ControlType>(type)) {
     case ControlType::Hello:
@@ -755,6 +834,16 @@ Decoded read_body(std::uint8_t type, BodyReader& b) {
         return read_keyframe_request(b);
     case ControlType::VideoNack:
         return read_video_nack(b);
+    case ControlType::WindowPresence:
+        return read_window_presence(b);
+    case ControlType::WindowKey:
+        return read_window_key(b);
+    case ControlType::WindowButton:
+        return read_window_button(b);
+    case ControlType::WindowScroll:
+        return read_window_scroll(b);
+    case ControlType::WindowCursor:
+        return read_window_cursor(b);
     }
     return decode_failure(Error::UnknownType);
 }
@@ -976,6 +1065,43 @@ void write_body(Writer& w, const ControlMessage& message) {
                            w.u16(nacked.first_fragment);
                            w.u16(nacked.count);
                        }
+                   },
+                   [&](const WindowPresence& m) {
+                       w.u32(m.window_id);
+                       w.u8(static_cast<std::uint8_t>((m.hovered ? kPresenceHovered : 0U) |
+                                                      (m.keyboard ? kPresenceKeyboard : 0U)));
+                       w.u8(m.modifiers);
+                       w.u8(m.locks);
+                       write_reserved(w, 1);
+                   },
+                   [&](const WindowKey& m) {
+                       w.u32(m.window_id);
+                       w.u16(m.page);
+                       w.u16(m.usage);
+                       write_enum(w, m.action);
+                       write_reserved(w, 1);
+                   },
+                   [&](const WindowButton& m) {
+                       w.u32(m.window_id);
+                       w.u8(m.button);
+                       write_enum(w, m.action);
+                       w.u8(m.click_count);
+                       write_reserved(w, 1);
+                       write_point(w, m.x, m.y);
+                   },
+                   [&](const WindowScroll& m) {
+                       w.u32(m.window_id);
+                       write_enum(w, m.unit);
+                       write_enum(w, m.phase);
+                       write_enum(w, m.momentum);
+                       write_reserved(w, 1);
+                       w.i32(m.dx);
+                       w.i32(m.dy);
+                       write_point(w, m.x, m.y);
+                   },
+                   [&](const WindowCursor& m) {
+                       w.u32(m.window_id);
+                       write_enum(w, m.kind);
                    },
                    [&](const ClipboardAnnounce& m) {
                        w.u64(m.clip_id);

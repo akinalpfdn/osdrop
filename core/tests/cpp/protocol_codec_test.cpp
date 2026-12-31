@@ -165,6 +165,30 @@ std::vector<ControlMessage> boundary_messages() {
                             .frame_id = 0xFFFF'FFFF,
                             .ranges = std::vector<protocol::NackRange>(
                                 protocol::kMaxNackRanges, {.first_fragment = 4095, .count = 1})},
+        protocol::WindowPresence{.window_id = 1,
+                                 .hovered = true,
+                                 .keyboard = true,
+                                 .modifiers = 0xFF,
+                                 .locks = protocol::kCapsLock},
+        protocol::WindowKey{.window_id = 1,
+                            .page = protocol::kConsumerPage,
+                            .usage = 0xFFFF,
+                            .action = protocol::KeyAction::Repeat},
+        protocol::WindowButton{.window_id = 1,
+                               .button = protocol::kMaxButton,
+                               .action = protocol::ButtonAction::Up,
+                               .click_count = 255,
+                               .x = -kEdge,
+                               .y = kEdge},
+        protocol::WindowScroll{.window_id = 1,
+                               .unit = protocol::ScrollUnit::Points,
+                               .phase = protocol::ScrollPhase::Cancelled,
+                               .momentum = protocol::MomentumPhase::Ended,
+                               .dx = std::numeric_limits<std::int32_t>::min(),
+                               .dy = std::numeric_limits<std::int32_t>::max(),
+                               .x = kEdge,
+                               .y = -kEdge},
+        protocol::WindowCursor{.window_id = 1, .kind = protocol::CursorKind::Wait},
     };
 }
 
@@ -196,6 +220,9 @@ TEST(ControlCodec, EncoderRefusesWhatTheDecoderWouldReject) {
     EXPECT_EQ(encode_error(protocol::HandshakeMessage{.step = 1, .payload = {}}),
               Error::ValueOutOfRange);
     EXPECT_EQ(encode_error(protocol::Capabilities{.features = 1U << 6U}), Error::ValueOutOfRange);
+    EXPECT_EQ(encode_error(protocol::WindowPresence{.window_id = 1, .modifiers = 1}),
+              Error::ValueOutOfRange)
+        << "modifiers without the keyboard";
     EXPECT_EQ(encode_error(protocol::WindowUpdate{
                   .window_id = 1, .look = {.pixel_width = 3, .pixel_height = 2, .title = ""}}),
               Error::ValueOutOfRange);

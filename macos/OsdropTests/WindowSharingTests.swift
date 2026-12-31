@@ -15,13 +15,15 @@ struct WindowSharingTests {
     private let permission = FakeRecordingPermission()
     private let captures = FakeCaptures()
     private let mesh = FakeWindowMesh()
+    private let input = WindowInputFixture()
     private let pc = GroupFixture.pc
 
     private func makeController(trusted: Bool = true) -> WindowSharingController {
         WindowSharingController(
             mesh: mesh,
             services: .fake(
-                finder: finder, staging: staging, permission: permission, trusted: trusted, captures: captures),
+                finder: finder, staging: staging, permission: permission, trusted: trusted, captures: captures,
+                input: input),
             nameOf: { _ in "PC" })
     }
 
@@ -56,7 +58,7 @@ struct WindowSharingTests {
         let buffer = try makeFrame(width: 64, height: 64, shade: 0)
         captures.captures[0].send(.frame(CapturedFrame(pixelBuffer: buffer, presentationTime: .zero)))
         #expect(mesh.frames.map(\.frame.isKeyframe) == [true], "the first frame decodes on its own")
-        controller.keyframeNeeded(1)
+        controller.handle(.keyframeNeeded(1))
         try await waitUntil { mesh.frames.count == 2 }
         #expect(mesh.frames[1].frame.isKeyframe, "a still window is encoded again")
     }
@@ -83,7 +85,7 @@ struct WindowSharingTests {
         let controller = makeController()
         let window = try #require(finder.window)
         await controller.send(to: pc)
-        controller.returned(1, reason)
+        controller.handle(.returned(1, reason))
         expectWindowBack(window)
         #expect(controller.notice == notice)
         #expect(mesh.calls.count == 1, "the other computer already knows")
@@ -93,7 +95,7 @@ struct WindowSharingTests {
     func returnedEarly() async throws {
         let controller = makeController()
         let window = try #require(finder.window)
-        mesh.beforeReturning { id in await MainActor.run { controller.returned(id, .busy) } }
+        mesh.beforeReturning { id in await MainActor.run { controller.handle(.returned(id, .busy)) } }
         await controller.send(to: pc)
         expectWindowBack(window)
         #expect(controller.windows.isEmpty)
@@ -233,6 +235,75 @@ struct WindowSharingTests {
         controller.bringBack(2)
         await controller.send(to: pc)
         #expect(staging.slots.last == 1, "the corner that became free")
+    }
+
+    @Test("The other computer's input lands on the window, and the cursor goes back where it was")
+    func appliesInput() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        controller.start()
+        let raises = window.raises
+        mesh.send(.input(1, .key(page: 7, usage: 4, action: 1)))
+        mesh.send(.presence(1, hovered: true, keyboard: false))
+        // 1/16 pixel at two pixels per point: 3200 is 100 points into the display.
+        mesh.send(.input(1, .pointer(position: CoordPoint(x: 3_200, y: 6_400), delta: CoordPoint(x: 0, y: 0))))
+        try await waitUntil { !input.injector.calls.isEmpty }
+        #expect(input.injector.calls == [.move(CGPoint(x: 1_570, y: 1_151))], "nothing before the cursor came")
+        try await waitUntil { mesh.cursors == [.arrow] }
+        input.cursorKinds.kind = .text
+        try await waitUntil { mesh.cursors == [.arrow, .text] }
+
+        mesh.send(.presence(1, hovered: true, keyboard: true))
+        mesh.send(.input(1, .capsLock(true)))
+        mesh.send(.input(1, .key(page: 7, usage: 4, action: 1)))
+        try await waitUntil { input.injector.calls.last == .key(.keyboard(4), .down) }
+        #expect(window.raises == raises + 1, "the window gets this Mac's keyboard focus")
+        #expect(input.capsLock.isOn)
+
+        mesh.send(.presence(1, hovered: false, keyboard: false))
+        try await waitUntil { input.injector.calls.last == .place(WindowInputFixture.home) }
+        #expect(input.injector.calls.contains(.releaseAll))
+        #expect(input.localInput.used == nil)
+        controller.stop()
+    }
+
+    @Test("A window that goes back takes the cursor with it")
+    func inputEndsWithTheWindow() async throws {
+        let controller = makeController()
+        await controller.send(to: pc)
+        controller.handle(.presence(1, hovered: true, keyboard: true))
+        controller.bringBack(1)
+        #expect(input.injector.calls.suffix(2) == [.releaseAll, .place(WindowInputFixture.home)])
+        controller.handle(.input(1, .key(page: 7, usage: 4, action: 1)))
+        #expect(input.injector.calls.last == .place(WindowInputFixture.home))
+    }
+
+    @Test("Someone using this Mac's own mouse gets it back at once, and the other computer waits")
+    func localInputWins() async throws {
+        let controller = makeController()
+        await controller.send(to: pc)
+        controller.handle(.presence(1, hovered: true, keyboard: false))
+        let move = WindowEvent.input(1, .pointer(position: CoordPoint(x: 0, y: 0), delta: CoordPoint(x: 0, y: 0)))
+        input.localInput.used?()
+        #expect(input.injector.calls == [.releaseAll, .place(WindowInputFixture.home)])
+        controller.handle(move)
+        input.now += .milliseconds(900)
+        input.localInput.used?()
+        input.now += .milliseconds(900)
+        controller.handle(move)
+        #expect(input.injector.calls.count == 2, "still in use, and the cursor is not moved again")
+        input.now += .milliseconds(200)
+        controller.handle(move)
+        #expect(input.injector.calls.last == .move(CGPoint(x: 1_470, y: 951)))
+    }
+
+    @Test("Positions outside the picture stay on its display")
+    func clampsPositions() {
+        let target = WindowInput.Target(
+            window: FakeWindow(), frame: CGRect(x: 100, y: 50, width: 640, height: 480), scale: 1)
+        #expect(WindowInput.point(CoordPoint(x: -160, y: 16), on: target) == CGPoint(x: 100, y: 51))
+        #expect(WindowInput.point(CoordPoint(x: 99_999, y: 99_999), on: target) == CGPoint(x: 739, y: 529))
     }
 
     @Test("A window whose display went away meanwhile comes back to the main one")

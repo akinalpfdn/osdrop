@@ -40,6 +40,7 @@ final class FakeStage: WindowStage {
     let displayID: CGDirectDisplayID
     let size: StageSize
     let windowFrame: CGRect
+    var frame: CGRect { CGRect(x: 1470, y: 951, width: size.points.width, height: size.points.height) }
     private let onClose: () -> Void
 
     init(displayID: CGDirectDisplayID, size: StageSize, onClose: @escaping () -> Void) {
@@ -154,6 +155,19 @@ final class FakeWindowMesh: WindowDriving, @unchecked Sendable {
         case close(UInt32, WindowCloseReason)
     }
 
+    let windowEvents: AsyncStream<WindowEvent>
+    private let continuation: AsyncStream<WindowEvent>.Continuation
+    private var cursorKinds: [WindowCursorKind] = []
+
+    init() {
+        (windowEvents, continuation) = AsyncStream.makeStream(of: WindowEvent.self)
+    }
+    func send(_ event: WindowEvent) { continuation.yield(event) }
+    var cursors: [WindowCursorKind] { lock.withLock { cursorKinds } }
+    func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) async throws(CoreError) {
+        lock.withLock { cursorKinds.append(kind) }
+    }
+
     private let lock = NSLock()
     private var recorded: [Call] = []
     private var sent: [(id: UInt32, frame: WindowFrame)] = []
@@ -188,16 +202,43 @@ final class FakeWindowMesh: WindowDriving, @unchecked Sendable {
     }
 }
 
+@MainActor
+final class FakeLocalInput: LocalInputWatching {
+    private(set) var used: (@MainActor () -> Void)?
+    func start(_ used: @escaping @MainActor () -> Void) { self.used = used }
+    func stop() { used = nil }
+}
+
+@MainActor
+final class FakeCursorKinds: CursorKindReading {
+    var kind: WindowCursorKind? = .arrow
+    func current() -> WindowCursorKind? { kind }
+}
+
+/// What a shared window's input does to this Mac, in memory.
+@MainActor
+final class WindowInputFixture {
+    static let home = CGPoint(x: 300, y: 200)
+    let injector = FakeInjector()
+    let capsLock = FakeCapsLock()
+    let localInput = FakeLocalInput()
+    let cursorKinds = FakeCursorKinds()
+    var now = ContinuousClock.now
+    private(set) lazy var input = WindowInput(
+        injector: injector, capsLock: capsLock, localInput: localInput, cursorLocation: { Self.home },
+        now: { [unowned self] in now })
+}
+
 extension WindowServices {
     @MainActor
     static func fake(
         finder: FakeWindowFinder = FakeWindowFinder(), staging: FakeStaging = FakeStaging(),
         permission: FakeRecordingPermission = FakeRecordingPermission(), trusted: Bool = true,
-        captures: FakeCaptures = FakeCaptures()
+        captures: FakeCaptures = FakeCaptures(), input: WindowInputFixture = WindowInputFixture()
     ) -> WindowServices {
         WindowServices(
             makeFinder: { finder }, makeStaging: { staging }, makePermission: { permission }, isTrusted: { trusted },
             displays: { [CGRect(x: 0, y: 0, width: 1470, height: 956)] }, captures: captures,
-            encoders: FakeEncoders())
+            encoders: FakeEncoders(), makeInput: { input.input }, makeCursorKinds: { input.cursorKinds })
     }
 }

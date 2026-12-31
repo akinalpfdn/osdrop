@@ -795,6 +795,10 @@ void Control::on_motion(const DeviceId& device, const protocol::PointerMotion& m
     }
 }
 
+void Control::on_window_motion(const DeviceId& device, const protocol::WindowMotion& motion) {
+    next_.on_window_motion(device, motion);
+}
+
 void Control::on_video(const DeviceId& device, const protocol::VideoFragment& fragment) {
     next_.on_video(device, fragment);
 }

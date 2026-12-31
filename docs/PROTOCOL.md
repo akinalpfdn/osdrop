@@ -10,7 +10,7 @@ changes are additive and raise the minor version.
 
 Minor versions: 0 is the first release (0.1.x); 1 adds platforms 3, Android, and 4, iOS, and sending files
 (SendOffer, SendResult, object kind 3) (0.2.0); 2 adds shared windows (Capabilities bit 5, messages
-0x60–0x65, video datagrams).
+0x60–0x6A, WindowMotion, video datagrams).
 
 ## Conventions
 
@@ -133,6 +133,11 @@ plaintext messages (65552 with the 16-byte AEAD tag). A control message is:
 | 0x63 | WindowReturn | viewer → owner: the viewer gives the window back (minor 2) |
 | 0x64 | KeyframeRequest | viewer → owner (minor 2) |
 | 0x65 | VideoNack | viewer → owner: fragments that did not arrive (minor 2) |
+| 0x66 | WindowPresence | viewer → owner: whether the window has the viewer's cursor and keyboard (minor 2) |
+| 0x67 | WindowKey | viewer → owner (minor 2) |
+| 0x68 | WindowButton | viewer → owner (minor 2) |
+| 0x69 | WindowScroll | viewer → owner (minor 2) |
+| 0x6A | WindowCursor | owner → viewer: the cursor the app shows (minor 2) |
 
 ### 0x01 Hello
 
@@ -648,6 +653,42 @@ decoder makes the following frames useless.
 A range may reach past the frame's last fragment, for a frame of which nothing arrived; the owner
 sends the fragments that exist, in new datagrams.
 
+#### 0x66 WindowPresence
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| flags | u8 | bit 0 the cursor is over the picture, or a button pressed there is held; bit 1 the window has the keyboard |
+| modifiers | u8 | held as the window got the keyboard, as in Enter |
+| locks | u8 | bit 0 Caps Lock on at the viewer; other bits 0 |
+| reserved | u8 | 0 |
+
+A shared window takes input as any window of the viewer does, without Enter: the cursor stays the
+viewer's. The viewer sends WindowPresence whenever one of the flags or Caps Lock changes. The owner
+applies keys only while bit 1 is set, and mouse input only while bit 0 is. It applies `modifiers`
+when bit 1 is newly set, and Caps Lock as a state from `locks`.
+
+The owner keeps what is down for the window and releases it itself: the keys when bit 1 is cleared,
+everything when both bits are, when the window ends and when the viewer stops answering. A viewer
+that answers again has the presence it had before.
+
+#### 0x67 WindowKey, 0x68 WindowButton, 0x69 WindowScroll
+
+As KeyEvent, ButtonEvent and ScrollEvent, with `window_id` (u32, not 0) in the place of
+`control_id`. `x` and `y` are positions in the picture, in 1/16 of a pixel from its top left corner;
+they lie outside it while a button is dragged out. The owner maps keys between Mac and PC keyboards
+as it does for a controller. Caps Lock is not sent as a key.
+
+#### 0x6A WindowCursor
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| kind | u8 | 0 hidden, 1 arrow, 2 text, 3 link, 4 crosshair, 5 not allowed, 6 resize horizontal, 7 resize vertical, 8 resize diagonal (top left to bottom right), 9 resize diagonal (bottom left to top right), 10 move, 11 grab, 12 grabbing, 13 wait |
+
+The picture does not contain the cursor; the viewer shows its own of this kind over it, an arrow
+until the first message.
+
 ## Input datagrams (UDP)
 
 A datagram is at most **1200 bytes**. It consists of a header that travels in clear (it is the
@@ -667,6 +708,7 @@ Input header (12 bytes):
 |-----:|------|-----------|
 | 0x01 | InputHello | to the peer's input socket, every 250 ms, then every 25 ms |
 | 0x02 | PointerMotion | controller → endpoint |
+| 0x03 | WindowMotion | viewer → owner (minor 2) |
 
 ### 0x01 InputHello
 
@@ -688,6 +730,12 @@ own.
 
 Motion is latest-wins: a receiver drops a datagram whose sequence is lower than the last one it
 applied.
+
+### 0x03 WindowMotion
+
+As PointerMotion, with `window_id` (u32, not 0) in the place of `control_id` and a position in the
+window's picture ("0x68 WindowButton"). Accepted only while the window's presence says that the
+cursor is over it.
 
 ## Video datagrams (UDP)
 
@@ -1033,7 +1081,7 @@ clipboard: bit 3; windows: bit 5), and the receiving side refuses requests that 
 
 | Denied | Refused |
 |--------|---------|
-| control | Enter gets Refuse 3 (not permitted); KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll and PointerMotion are dropped |
+| control | Enter gets Refuse 3 (not permitted); KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll and PointerMotion are dropped; so are WindowPresence, WindowKey, WindowButton, WindowScroll and WindowMotion |
 | files | An Enter carrying a drag gets Refuse 3; a forwarded DragOffer (probe_id 0) is dropped, also when its source is a member that may not send files |
 | clipboard | ClipboardAnnounce is dropped; a ManifestRequest or ContentRequest for the clipboard gets TransferError NOT_PERMITTED |
 | windows | WindowOpen gets WindowReturn 2 (not permitted), and so does every window of that member already shown |

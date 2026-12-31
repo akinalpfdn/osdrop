@@ -3,11 +3,16 @@
 #include "protocol/constants.hpp"
 
 #include <algorithm>
+#include <ranges>
+#include <utility>
 #include <variant>
 
 namespace osdrop::window {
 namespace {
 
+using control::HeldKey;
+using control::MoveCursor;
+using control::SetCapsLock;
 using protocol::WindowCloseReason;
 using protocol::WindowReturnReason;
 
@@ -37,6 +42,18 @@ struct SharedWindows::Shared {
     std::optional<std::uint32_t> last_frame_id;
     TimePoint last_frame_at;
     std::size_t tail_repeats = 0;
+    std::optional<protocol::CursorKind> cursor; ///< as last sent
+
+    // What the viewer does in the window.
+    bool hovered = false;
+    bool keyboard = false;
+    std::optional<bool> caps_lock; ///< as last applied while it has the keyboard
+    control::HeldInputs held;
+    layout::Point position; ///< its cursor, for releasing buttons
+    /// What it last said, while it is silent: it may not have noticed the silence, so it is taken
+    /// up again when the viewer answers.
+    std::optional<protocol::WindowPresence> paused;
+    std::optional<protocol::WindowPresence> presence; ///< as last said
 };
 
 /// A window of another computer, shown on this one.
@@ -85,9 +102,9 @@ private:
     TimePoint now_;
 };
 
-SharedWindows::SharedWindows(const WindowTunables& tunables, SharedWindowsObserver& observer,
-                             mesh::MeshObserver& next)
-    : tunables_(tunables), observer_(observer), next_(next) {}
+SharedWindows::SharedWindows(protocol::Platform platform, const WindowTunables& tunables,
+                             SharedWindowsObserver& observer, mesh::MeshObserver& next)
+    : platform_(platform), tunables_(tunables), observer_(observer), next_(next) {}
 
 SharedWindows::~SharedWindows() = default;
 
@@ -188,6 +205,7 @@ Status<Error> SharedWindows::close(std::uint32_t window_id, WindowCloseReason re
         return Status<Error>::failure(Error::NotFound);
     }
     const DeviceId device = window->second.device;
+    end_presence(window_id, window->second);
     shared_.erase(window);
     send_message(device, protocol::WindowClose{.window_id = window_id, .reason = reason});
     return Status<Error>::ok();
@@ -260,9 +278,11 @@ SharedWindows::Shared* SharedWindows::shared_with(const DeviceId& device, std::u
 }
 
 void SharedWindows::receive_return(const DeviceId& device, const protocol::WindowReturn& returned) {
-    if (shared_with(device, returned.window_id) == nullptr) {
+    Shared* window = shared_with(device, returned.window_id);
+    if (window == nullptr) {
         return; // it crossed this computer's own WindowClose
     }
+    end_presence(returned.window_id, *window);
     shared_.erase(returned.window_id);
     observer_.on_window_returned(returned.window_id, returned.reason);
 }
@@ -293,8 +313,9 @@ void SharedWindows::receive_nack(const DeviceId& device, const protocol::VideoNa
 
 void SharedWindows::end_shared(const DeviceId& device, std::optional<WindowReturnReason> reason) {
     std::vector<std::uint32_t> ended;
-    for (const auto& [window_id, window] : shared_) {
+    for (auto& [window_id, window] : shared_) {
         if (window.device == device) {
+            end_presence(window_id, window);
             ended.push_back(window_id);
         }
     }
@@ -302,6 +323,157 @@ void SharedWindows::end_shared(const DeviceId& device, std::optional<WindowRetur
         shared_.erase(window_id);
         observer_.on_window_returned(window_id, reason);
     }
+}
+
+Status<Error> SharedWindows::set_cursor(std::uint32_t window_id, protocol::CursorKind kind) {
+    const auto window = shared_.find(window_id);
+    if (window == shared_.end()) {
+        return Status<Error>::failure(Error::NotFound);
+    }
+    if (window->second.cursor != kind) {
+        window->second.cursor = kind;
+        send_message(window->second.device,
+                     protocol::WindowCursor{.window_id = window_id, .kind = kind});
+    }
+    return Status<Error>::ok();
+}
+
+// Input into a shared window. What goes down is recorded, and every way out releases it.
+
+void SharedWindows::set_controllers(const std::set<DeviceId>& devices) {
+    for (auto& [window_id, window] : shared_) {
+        if (!devices.contains(window.device)) {
+            end_presence(window_id, window);
+        }
+    }
+}
+
+void SharedWindows::release_held(std::uint32_t window_id, Shared& window, bool buttons) {
+    // A copy: each release changes the ledger.
+    const control::HeldInputs held = window.held;
+    for (const HeldKey& key : std::views::reverse(held.keys())) {
+        window.held.key(key, protocol::KeyAction::Up);
+        observer_.on_window_input(window_id, protocol::KeyEvent{.page = key.page,
+                                                                .usage = key.usage,
+                                                                .action = protocol::KeyAction::Up});
+    }
+    if (!buttons) {
+        return;
+    }
+    for (const std::uint8_t button : std::views::reverse(held.buttons())) {
+        window.held.button(button, protocol::ButtonAction::Up);
+        observer_.on_window_input(
+            window_id, protocol::ButtonEvent{.button = button,
+                                             .action = protocol::ButtonAction::Up,
+                                             .click_count = 1,
+                                             .x = static_cast<std::int32_t>(window.position.x),
+                                             .y = static_cast<std::int32_t>(window.position.y)});
+    }
+}
+
+void SharedWindows::end_presence(std::uint32_t window_id, Shared& window) {
+    release_held(window_id, window, true);
+    window.paused.reset();
+    if (window.hovered || window.keyboard) {
+        window.hovered = false;
+        window.keyboard = false;
+        window.caps_lock.reset();
+        observer_.on_window_presence(window_id, false, false);
+    }
+}
+
+void SharedWindows::receive_presence(const DeviceId& device,
+                                     const protocol::WindowPresence& presence) {
+    Shared* window = shared_with(device, presence.window_id);
+    if (window == nullptr) {
+        return;
+    }
+    window->presence = presence;
+    window->paused.reset();
+    if (!presence.hovered && !presence.keyboard) {
+        end_presence(presence.window_id, *window);
+        return;
+    }
+    if (!presence.keyboard) {
+        release_held(presence.window_id, *window, false);
+        window->caps_lock.reset();
+    }
+    const bool gained_keyboard = presence.keyboard && !window->keyboard;
+    if (presence.hovered != window->hovered || presence.keyboard != window->keyboard) {
+        window->hovered = presence.hovered;
+        window->keyboard = presence.keyboard;
+        observer_.on_window_presence(presence.window_id, presence.hovered, presence.keyboard);
+    }
+    if (!presence.keyboard) {
+        return;
+    }
+    const bool caps_lock = (presence.locks & protocol::kCapsLock) != 0;
+    if (window->caps_lock != caps_lock) {
+        window->caps_lock = caps_lock;
+        observer_.on_window_input(presence.window_id, SetCapsLock{.on = caps_lock});
+    }
+    if (gained_keyboard) {
+        for (const HeldKey& key : control::modifier_keys(presence.modifiers)) {
+            receive_key(device, {.window_id = presence.window_id,
+                                 .page = key.page,
+                                 .usage = key.usage,
+                                 .action = protocol::KeyAction::Down});
+        }
+    }
+}
+
+void SharedWindows::receive_key(const DeviceId& device, const protocol::WindowKey& key) {
+    Shared* window = shared_with(device, key.window_id);
+    const bool is_caps_lock =
+        key.page == protocol::kKeyboardPage && key.usage == control::kCapsLockUsage;
+    if (window == nullptr || !window->keyboard || is_caps_lock) {
+        return; // Caps Lock is a state, which presence carries
+    }
+    if (window->held.key({.page = key.page, .usage = key.usage}, key.action)) {
+        observer_.on_window_input(
+            key.window_id,
+            protocol::KeyEvent{.page = key.page, .usage = key.usage, .action = key.action});
+    }
+}
+
+void SharedWindows::receive_button(const DeviceId& device, const protocol::WindowButton& button) {
+    Shared* window = shared_with(device, button.window_id);
+    if (window == nullptr || (!window->hovered && window->held.buttons().empty())) {
+        return;
+    }
+    window->position = {.x = button.x, .y = button.y};
+    if (window->held.button(button.button, button.action)) {
+        observer_.on_window_input(button.window_id,
+                                  protocol::ButtonEvent{.button = button.button,
+                                                        .action = button.action,
+                                                        .click_count = button.click_count,
+                                                        .x = button.x,
+                                                        .y = button.y});
+    }
+}
+
+void SharedWindows::receive_scroll(const DeviceId& device, const protocol::WindowScroll& scroll) {
+    Shared* window = shared_with(device, scroll.window_id);
+    if (window == nullptr || !window->hovered) {
+        return;
+    }
+    window->position = {.x = scroll.x, .y = scroll.y};
+    observer_.on_window_input(scroll.window_id, protocol::ScrollEvent{.unit = scroll.unit,
+                                                                      .phase = scroll.phase,
+                                                                      .momentum = scroll.momentum,
+                                                                      .dx = scroll.dx,
+                                                                      .dy = scroll.dy,
+                                                                      .x = scroll.x,
+                                                                      .y = scroll.y});
+}
+
+void SharedWindows::on_window_motion(const DeviceId& device, const protocol::WindowMotion& motion) {
+    Shared* window = shared_with(device, motion.window_id);
+    if (window == nullptr || (!window->hovered && window->held.buttons().empty())) {
+        return; // it was sent before the cursor left, and arrived after
+    }
+    window->position = {.x = motion.x, .y = motion.y};
+    observer_.on_window_input(motion.window_id, MoveCursor{.position = window->position});
 }
 
 // --- Viewer --------------------------------------------------------------------------------------
@@ -318,6 +490,90 @@ void SharedWindows::set_window_sources(std::set<DeviceId> devices) {
         static_cast<void>(return_window(id, WindowReturnReason::NotPermitted));
         observer_.on_window_closed(id, std::nullopt);
     }
+}
+
+bool SharedWindows::swaps_modifiers(const DeviceId& device) const {
+    const auto peer = peers_.find(device);
+    return mapping_ == control::ModifierMapping::Shortcuts && peer != peers_.end() &&
+           peer->second.platform != platform_;
+}
+
+Status<Error> SharedWindows::set_presence(const ShownWindowId& id,
+                                          protocol::WindowPresence presence) {
+    const auto window = shown_.find(id);
+    if (window == shown_.end()) {
+        return Status<Error>::failure(Error::NotFound);
+    }
+    presence.window_id = id.window_id;
+    if (!presence.keyboard) {
+        presence.modifiers = 0;
+    } else if (swaps_modifiers(id.owner)) {
+        presence.modifiers = control::swap_control_and_command(presence.modifiers);
+    }
+    if (const auto encoded = protocol::encode_control(presence); !encoded) {
+        return Status<Error>::failure(encoded.error());
+    }
+    send_message(id.owner, presence);
+    return Status<Error>::ok();
+}
+
+Status<Error> SharedWindows::input(const ShownWindowId& id, const control::Injection& input,
+                                   TimePoint captured) {
+    if (!shown_.contains(id)) {
+        return Status<Error>::failure(Error::NotFound);
+    }
+    std::optional<protocol::ControlMessage> message;
+    std::visit(Overloaded{
+                   [&](const MoveCursor& m) {
+                       const protocol::WindowMotion motion{
+                           .window_id = id.window_id,
+                           .x = static_cast<std::int32_t>(m.position.x),
+                           .y = static_cast<std::int32_t>(m.position.y),
+                           .capture_time_us = static_cast<std::uint64_t>(
+                               std::chrono::duration_cast<Microseconds>(captured.time_since_epoch())
+                                   .count())};
+                       mesh_->defer([owner = id.owner, motion](mesh::Mesh& mesh, TimePoint now) {
+                           static_cast<void>(mesh.send_window_motion(owner, motion, now));
+                       });
+                   },
+                   [&](const protocol::KeyEvent& m) {
+                       const HeldKey pressed{.page = m.page, .usage = m.usage};
+                       const HeldKey key = swaps_modifiers(id.owner)
+                                               ? control::swap_control_and_command(pressed)
+                                               : pressed;
+                       message = protocol::WindowKey{.window_id = id.window_id,
+                                                     .page = key.page,
+                                                     .usage = key.usage,
+                                                     .action = m.action};
+                   },
+                   [&](const protocol::ButtonEvent& m) {
+                       message = protocol::WindowButton{.window_id = id.window_id,
+                                                        .button = m.button,
+                                                        .action = m.action,
+                                                        .click_count = m.click_count,
+                                                        .x = m.x,
+                                                        .y = m.y};
+                   },
+                   [&](const protocol::ScrollEvent& m) {
+                       message = protocol::WindowScroll{.window_id = id.window_id,
+                                                        .unit = m.unit,
+                                                        .phase = m.phase,
+                                                        .momentum = m.momentum,
+                                                        .dx = m.dx,
+                                                        .dy = m.dy,
+                                                        .x = m.x,
+                                                        .y = m.y};
+                   },
+                   [](const SetCapsLock& /*presence carries it*/) {},
+               },
+               input);
+    if (message) {
+        if (const auto encoded = protocol::encode_control(*message); !encoded) {
+            return Status<Error>::failure(encoded.error());
+        }
+        send_message(id.owner, std::move(*message));
+    }
+    return Status<Error>::ok();
 }
 
 Status<Error> SharedWindows::return_window(const ShownWindowId& id, WindowReturnReason reason) {
@@ -364,6 +620,13 @@ void SharedWindows::receive_update(const DeviceId& device, const protocol::Windo
     const ShownWindowId id{.owner = device, .window_id = update.window_id};
     if (shown_.contains(id)) {
         observer_.on_window_updated(id, update.look);
+    }
+}
+
+void SharedWindows::receive_cursor(const DeviceId& device, const protocol::WindowCursor& cursor) {
+    const ShownWindowId id{.owner = device, .window_id = cursor.window_id};
+    if (shown_.contains(id)) {
+        observer_.on_window_cursor(id, cursor.kind);
     }
 }
 
@@ -444,6 +707,26 @@ bool SharedWindows::handle(const DeviceId& device, const protocol::ControlMessag
                               receive_nack(device, m);
                               return true;
                           },
+                          [&](const protocol::WindowPresence& m) {
+                              receive_presence(device, m);
+                              return true;
+                          },
+                          [&](const protocol::WindowKey& m) {
+                              receive_key(device, m);
+                              return true;
+                          },
+                          [&](const protocol::WindowButton& m) {
+                              receive_button(device, m);
+                              return true;
+                          },
+                          [&](const protocol::WindowScroll& m) {
+                              receive_scroll(device, m);
+                              return true;
+                          },
+                          [&](const protocol::WindowCursor& m) {
+                              receive_cursor(device, m);
+                              return true;
+                          },
                           [](const auto& /*other*/) { return false; },
                       },
                       message);
@@ -468,6 +751,7 @@ void SharedWindows::on_peer_connected(const DeviceId& device, const crypto::Key&
                                       const protocol::Hello& hello,
                                       const protocol::Capabilities& capabilities) {
     peers_[device] = {.minor = hello.protocol_minor,
+                      .platform = hello.platform,
                       .shows_windows = (capabilities.features & protocol::kFeatureWindows) != 0};
     next_.on_peer_connected(device, peer_key, hello, capabilities);
 }
@@ -522,6 +806,20 @@ void SharedWindows::on_pairing_failed(mesh::ConnectionId connection, Error reaso
 }
 
 void SharedWindows::on_peer_responsive(const DeviceId& device, bool responsive) {
+    for (auto& [window_id, window] : shared_) {
+        if (window.device != device) {
+            continue;
+        }
+        if (!responsive) {
+            // Nothing may stay pressed while nobody can release it.
+            end_presence(window_id, window);
+            window.paused = std::exchange(window.presence, std::nullopt);
+        } else if (window.paused) {
+            protocol::WindowPresence presence = *window.paused;
+            presence.modifiers = 0; // whether they are still held is not known
+            receive_presence(device, presence);
+        }
+    }
     next_.on_peer_responsive(device, responsive);
 }
 

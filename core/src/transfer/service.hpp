@@ -88,6 +88,8 @@ public:
     void on_peer_responsive(const mesh::DeviceId& device, bool responsive) override;
     void on_message(const mesh::DeviceId& device, const protocol::ControlMessage& message) override;
     void on_motion(const mesh::DeviceId& device, const protocol::PointerMotion& motion) override;
+    void on_window_motion(const mesh::DeviceId& device,
+                          const protocol::WindowMotion& motion) override;
     void on_video(const mesh::DeviceId& device, const protocol::VideoFragment& fragment) override;
     void on_transfer_opened(const mesh::DeviceId& device, std::uint32_t stream_id) override;
     void on_transfer_message(const mesh::DeviceId& device, std::uint32_t stream_id,

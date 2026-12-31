@@ -270,6 +270,8 @@ private final class ClipboardFixture {
 /// Records the clipboard's commands; results are delivered by the tests as mesh events.
 private final class ClipboardMesh: MeshDriving, @unchecked Sendable {
     func shareWindow(_ look: WindowLook, appName: String, with device: DeviceID) async throws(CoreError) -> UInt32 { 1 }
+    let windowEvents = AsyncStream<WindowEvent> { _ in }
+    func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) async throws(CoreError) {}
     func updateWindow(_ id: UInt32, _ look: WindowLook) async throws(CoreError) {}
     func sendWindowFrame(_ id: UInt32, _ frame: WindowFrame) {}
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) async throws(CoreError) {}

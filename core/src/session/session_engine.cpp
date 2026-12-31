@@ -568,6 +568,17 @@ Status<Error> SessionEngine::send_motion(const protocol::PointerMotion& motion, 
     return Status<Error>::ok();
 }
 
+Status<Error> SessionEngine::send_window_motion(const protocol::WindowMotion& motion,
+                                                TimePoint /*now*/) {
+    if (state_ != SessionState::Established || closing_) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    if (!seal_and_send({.sequence = next_sequence_++, .message = motion})) {
+        return Status<Error>::failure(Error::InvalidArgument);
+    }
+    return Status<Error>::ok();
+}
+
 Status<Error> SessionEngine::send_video(const protocol::VideoFragment& fragment,
                                         TimePoint /*now*/) {
     if (state_ != SessionState::Established || closing_ || !peer_capabilities_ ||
@@ -647,6 +658,19 @@ void SessionEngine::on_datagram(std::span<std::uint8_t> datagram, TimePoint now)
                        }
                        last_motion_sequence_ = sequence;
                        observer_.on_motion(motion);
+                   },
+                   [&](const protocol::WindowMotion& motion) {
+                       if (state_ != SessionState::Established) {
+                           ++datagrams_rejected_;
+                           return;
+                       }
+                       if (last_window_motion_sequence_ &&
+                           sequence <= *last_window_motion_sequence_) {
+                           ++stale_motion_dropped_;
+                           return;
+                       }
+                       last_window_motion_sequence_ = sequence;
+                       observer_.on_window_motion(motion);
                    },
                },
                decoded.value().message);

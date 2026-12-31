@@ -8,6 +8,8 @@
 // The layer is the last in the mesh's observer chain: it keeps the window messages and the video to
 // itself and passes everything else on to `next`.
 
+#include "control/control.hpp"
+#include "control/held_inputs.hpp"
 #include "media/packetizer.hpp"
 #include "media/rate_limiter.hpp"
 #include "media/reassembler.hpp"
@@ -80,6 +82,12 @@ public:
                                     std::optional<protocol::WindowReturnReason> reason) = 0;
     /// Encode the window's current picture as a keyframe, also when it did not change.
     virtual void on_keyframe_needed(std::uint32_t window_id) = 0;
+    /// The viewer's cursor came over the picture or left it, or its window got or lost the
+    /// keyboard. Everything held is released before either is reported lost.
+    virtual void on_window_presence(std::uint32_t window_id, bool hovered, bool keyboard) = 0;
+    /// Input for the window; positions are in 1/16 pixel of its picture. Every key and button
+    /// that goes down comes up again, however the window ends.
+    virtual void on_window_input(std::uint32_t window_id, const control::Injection& input) = 0;
 
     // --- Viewer ---
     virtual void on_window_opened(const ShownWindowId& id, const protocol::WindowLook& look,
@@ -89,14 +97,16 @@ public:
     /// owner's windows. Not called for return_window().
     virtual void on_window_closed(const ShownWindowId& id,
                                   std::optional<protocol::WindowCloseReason> reason) = 0;
+    /// The cursor to show over the window.
+    virtual void on_window_cursor(const ShownWindowId& id, protocol::CursorKind kind) = 0;
     /// The next frame, in order; its data is valid only during the call.
     virtual void on_window_frame(const ShownWindowId& id, const media::CompletedFrame& frame) = 0;
 };
 
 class SharedWindows final : public mesh::MeshObserver, public mesh::TimedLayer {
 public:
-    SharedWindows(const WindowTunables& tunables, SharedWindowsObserver& observer,
-                  mesh::MeshObserver& next);
+    SharedWindows(protocol::Platform platform, const WindowTunables& tunables,
+                  SharedWindowsObserver& observer, mesh::MeshObserver& next);
     ~SharedWindows() override;
     SharedWindows(const SharedWindows&) = delete;
     SharedWindows& operator=(const SharedWindows&) = delete;
@@ -109,6 +119,10 @@ public:
     // --- Commands, on the mesh's thread; flush the mesh afterwards ---
     /// The members whose windows this computer shows. Windows of others go back to them.
     void set_window_sources(std::set<DeviceId> devices);
+    /// The members that may control this computer, and with it the windows it shares with them.
+    void set_controllers(const std::set<DeviceId>& devices);
+    /// How keys pressed in shown windows travel, as for Control.
+    void set_modifier_mapping(control::ModifierMapping mapping) { mapping_ = mapping; }
 
     /// Shares a window with the connected member `device`: its new ID. INVALID_STATE when the
     /// member is not connected, UNSUPPORTED_VERSION when it does not know shared windows,
@@ -123,6 +137,17 @@ public:
                                            TimePoint now);
     [[nodiscard]] Status<Error> close(std::uint32_t window_id, protocol::WindowCloseReason reason);
 
+    /// The cursor the app shows over a shared window; sent when it changes.
+    [[nodiscard]] Status<Error> set_cursor(std::uint32_t window_id, protocol::CursorKind kind);
+
+    /// The cursor came over a shown window's picture or left it, or the window got or lost the
+    /// keyboard; also when Caps Lock changes. `presence`'s window ID is not read.
+    [[nodiscard]] Status<Error> set_presence(const ShownWindowId& id,
+                                             protocol::WindowPresence presence);
+    /// Input in a shown window, in 1/16 pixel of its picture. Caps Lock goes with set_presence;
+    /// its key is ignored here.
+    [[nodiscard]] Status<Error> input(const ShownWindowId& id, const control::Injection& input,
+                                      TimePoint captured);
     /// Gives a shown window back to its owner. NOT_FOUND for a window that is not shown.
     [[nodiscard]] Status<Error> return_window(const ShownWindowId& id,
                                               protocol::WindowReturnReason reason);
@@ -150,6 +175,7 @@ public:
     void on_peer_responsive(const DeviceId& device, bool responsive) override;
     void on_message(const DeviceId& device, const protocol::ControlMessage& message) override;
     void on_motion(const DeviceId& device, const protocol::PointerMotion& motion) override;
+    void on_window_motion(const DeviceId& device, const protocol::WindowMotion& motion) override;
     void on_video(const DeviceId& device, const protocol::VideoFragment& fragment) override;
     void on_transfer_opened(const DeviceId& device, std::uint32_t stream_id) override;
     void on_transfer_message(const DeviceId& device, std::uint32_t stream_id,
@@ -163,6 +189,7 @@ public:
 private:
     struct Peer {
         std::uint8_t minor = 0;
+        protocol::Platform platform = protocol::Platform::MacOS;
         bool shows_windows = false;
         Microseconds rtt{0};
     };
@@ -186,6 +213,17 @@ private:
     void receive_return(const DeviceId& device, const protocol::WindowReturn& returned);
     void receive_keyframe_request(const DeviceId& device, std::uint32_t window_id);
     void receive_nack(const DeviceId& device, const protocol::VideoNack& nack);
+    void receive_presence(const DeviceId& device, const protocol::WindowPresence& presence);
+    void receive_key(const DeviceId& device, const protocol::WindowKey& key);
+    void receive_button(const DeviceId& device, const protocol::WindowButton& button);
+    void receive_scroll(const DeviceId& device, const protocol::WindowScroll& scroll);
+    void receive_cursor(const DeviceId& device, const protocol::WindowCursor& cursor);
+    /// Releases what the viewer holds in the window: its keys, or its buttons as well.
+    void release_held(std::uint32_t window_id, Shared& window, bool buttons);
+    /// Releases everything and reports the viewer's cursor and keyboard gone.
+    void end_presence(std::uint32_t window_id, Shared& window);
+    /// Whether keys to `device` swap Control and Command.
+    [[nodiscard]] bool swaps_modifiers(const DeviceId& device) const;
     /// The window `window_id` if it is shared with `device`, otherwise nullptr.
     [[nodiscard]] Shared* shared_with(const DeviceId& device, std::uint32_t window_id);
     /// Ends every window shared with `device`, or shown for it.
@@ -201,7 +239,9 @@ private:
                         TimePoint now);
     void send_message(const DeviceId& device, protocol::ControlMessage message);
 
+    protocol::Platform platform_;
     WindowTunables tunables_;
+    control::ModifierMapping mapping_ = control::ModifierMapping::Shortcuts;
     SharedWindowsObserver& observer_;
     mesh::MeshObserver& next_;
     mesh::Mesh* mesh_ = nullptr; // set by attach(); outlives this layer

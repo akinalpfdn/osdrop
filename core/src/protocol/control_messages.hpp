@@ -51,6 +51,11 @@ enum class ControlType : std::uint8_t {
     WindowReturn = 0x63,
     KeyframeRequest = 0x64,
     VideoNack = 0x65,
+    WindowPresence = 0x66,
+    WindowKey = 0x67,
+    WindowButton = 0x68,
+    WindowScroll = 0x69,
+    WindowCursor = 0x6A,
 };
 
 enum class Platform : std::uint8_t { MacOS = 1, Windows = 2, Android = 3, IOS = 4 };
@@ -107,6 +112,23 @@ enum class WindowReturnReason : std::uint8_t {
     NotPermitted = 2,
     Failed = 3, ///< it cannot show the picture
     Busy = 4,   ///< it shows as many windows as it can
+};
+/// The cursor an app shows, as a kind each computer draws with its own cursors.
+enum class CursorKind : std::uint8_t {
+    Hidden = 0,
+    Arrow = 1,
+    Text = 2,
+    Link = 3,
+    Crosshair = 4,
+    NotAllowed = 5,
+    ResizeHorizontal = 6,
+    ResizeVertical = 7,
+    ResizeDiagonalDown = 8, ///< between top left and bottom right
+    ResizeDiagonalUp = 9,   ///< between bottom left and top right
+    Move = 10,
+    Grab = 11,
+    Grabbing = 12,
+    Wait = 13,
 };
 enum class ClipboardFormat : std::uint8_t {
     PlainText = 1,
@@ -470,6 +492,61 @@ struct VideoNack {
     bool operator==(const VideoNack&) const = default;
 };
 
+/// Whether the viewer's cursor is over the picture and whether its window has the keyboard. Keys
+/// count only while it has.
+struct WindowPresence {
+    static constexpr ControlType kType = ControlType::WindowPresence;
+    std::uint32_t window_id = 0;
+    bool hovered = false;
+    bool keyboard = false;
+    std::uint8_t modifiers = 0; ///< held when the window got the keyboard, as in Enter
+    std::uint8_t locks = 0;     ///< kCapsLock when Caps Lock is on at the viewer
+    bool operator==(const WindowPresence&) const = default;
+};
+
+struct WindowKey {
+    static constexpr ControlType kType = ControlType::WindowKey;
+    std::uint32_t window_id = 0;
+    std::uint16_t page = kKeyboardPage;
+    std::uint16_t usage = 0;
+    KeyAction action = KeyAction::Down;
+    bool operator==(const WindowKey&) const = default;
+};
+
+/// Positions in a window's picture are in 1/16 pixel from its top left corner; while a button is
+/// held they may lie outside.
+struct WindowButton {
+    static constexpr ControlType kType = ControlType::WindowButton;
+    std::uint32_t window_id = 0;
+    std::uint8_t button = 0;
+    ButtonAction action = ButtonAction::Down;
+    std::uint8_t click_count = 1;
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    bool operator==(const WindowButton&) const = default;
+};
+
+struct WindowScroll {
+    static constexpr ControlType kType = ControlType::WindowScroll;
+    std::uint32_t window_id = 0;
+    ScrollUnit unit = ScrollUnit::Lines;
+    ScrollPhase phase = ScrollPhase::None;
+    MomentumPhase momentum = MomentumPhase::None;
+    std::int32_t dx = 0; ///< 1/256 of a unit
+    std::int32_t dy = 0;
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    bool operator==(const WindowScroll&) const = default;
+};
+
+/// The cursor the app shows over the window.
+struct WindowCursor {
+    static constexpr ControlType kType = ControlType::WindowCursor;
+    std::uint32_t window_id = 0;
+    CursorKind kind = CursorKind::Arrow;
+    bool operator==(const WindowCursor&) const = default;
+};
+
 struct AnnouncedFormat {
     ClipboardFormat format = ClipboardFormat::PlainText;
     std::uint64_t byte_count = 0;
@@ -489,7 +566,7 @@ using ControlMessage =
                  Refuse, KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll, CursorReport,
                  LocalTakeover, DragProbe, DragOffer, DragResult, ClipboardAnnounce, SendOffer,
                  SendResult, WindowOpen, WindowUpdate, WindowClose, WindowReturn, KeyframeRequest,
-                 VideoNack>;
+                 VideoNack, WindowPresence, WindowKey, WindowButton, WindowScroll, WindowCursor>;
 
 [[nodiscard]] ControlType type_of(const ControlMessage& message);
 

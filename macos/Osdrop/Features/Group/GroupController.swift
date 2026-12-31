@@ -160,9 +160,11 @@ final class GroupController {
         startClipboard(mesh)
         startTransfers(mesh)
         startInput(mesh)
-        windows = WindowSharingController(mesh: mesh, services: services.windows) { [weak self] device in
+        let windows = WindowSharingController(mesh: mesh, services: services.windows) { [weak self] device in
             self?.name(of: device) ?? String(localized: "clipboard.otherComputer")
         }
+        self.windows = windows
+        windows.start()
         deviceID = mesh.deviceID
         listenPort = mesh.listenPort
         services.settings.saveListenPort(mesh.listenPort)
@@ -216,7 +218,7 @@ final class GroupController {
     }
 
     func stop() {
-        windows?.bringAllBack()
+        windows?.stop()
         clipboard?.stop()
         input?.stop()
         tasks.forEach { $0.cancel() }
@@ -582,10 +584,6 @@ final class GroupController {
             transfers?.handle(event)
         case .sendProgress:
             transfers?.handle(event)
-        case .windowReturned(let id, let reason):
-            windows?.returned(id, reason)
-        case .windowKeyframeNeeded(let id):
-            windows?.keyframeNeeded(id)
         case .offerReady:
             break  // core measures the drags it offers itself
         }

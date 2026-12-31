@@ -272,6 +272,7 @@ struct MeshTests {
                 identity: try DeviceIdentity.generate(), name: "Other", features: [.all, .windows]))
         let macEvents = Self.listen(to: mac)
         let otherEvents = Self.listen(to: other)
+        let windowEvents = Self.record(mac.windows)
         let look = WindowLook(pixelWidth: 640, pixelHeight: 480, scalePercent: 200, title: "main.swift")
         #expect(throws: CoreError.invalidState) {
             try mac.shareWindow(look, appName: "Xcode", with: other.deviceID)
@@ -291,16 +292,17 @@ struct MeshTests {
             })
 
         let id = try mac.shareWindow(look, appName: "Xcode", with: other.deviceID)
-        #expect(await macEvents.wait { $0.contains(.windowKeyframeNeeded(id)) }, "the other computer opened it")
+        #expect(await windowEvents.wait { $0.contains(.keyframeNeeded(id)) }, "the other computer opened it")
         try mac.sendWindowFrame(
             id, WindowFrame(data: Data(repeating: 1, count: 5_000), isKeyframe: true, captureTimeMicroseconds: 1))
         try mac.updateWindow(id, WindowLook(pixelWidth: 640, pixelHeight: 480, scalePercent: 200, title: ""))
+        try mac.setWindowCursor(id, .text)
         #expect(throws: CoreError.invalidArgument) {
             try mac.sendWindowFrame(id, WindowFrame(data: Data(), isKeyframe: true, captureTimeMicroseconds: 1))
         }
 
         other.closeAll(sleeping: false)
-        #expect(await macEvents.wait { $0.contains(.windowReturned(id, .disconnected)) })
+        #expect(await windowEvents.wait { $0.contains(.returned(id, .disconnected)) })
         #expect(throws: CoreError.notFound) { try mac.closeWindow(id, .broughtBack) }
     }
 

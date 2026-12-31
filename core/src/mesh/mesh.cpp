@@ -125,6 +125,9 @@ public:
     void on_motion(const protocol::PointerMotion& motion) override {
         mesh_->observer_.on_motion(connection_->peer, motion);
     }
+    void on_window_motion(const protocol::WindowMotion& motion) override {
+        mesh_->observer_.on_window_motion(connection_->peer, motion);
+    }
     void on_video(const protocol::VideoFragment& fragment) override {
         mesh_->observer_.on_video(connection_->peer, fragment);
     }
@@ -786,6 +789,16 @@ Status<Error> Mesh::send_motion(const DeviceId& device, const protocol::PointerM
     now_ = now;
     const Connection* connection = established_with(device);
     auto result = connection != nullptr ? connection->engine->send_motion(motion, now)
+                                        : Status<Error>::failure(Error::InvalidState);
+    settle(now);
+    return result;
+}
+
+Status<Error> Mesh::send_window_motion(const DeviceId& device, const protocol::WindowMotion& motion,
+                                       TimePoint now) {
+    now_ = now;
+    const Connection* connection = established_with(device);
+    auto result = connection != nullptr ? connection->engine->send_window_motion(motion, now)
                                         : Status<Error>::failure(Error::InvalidState);
     settle(now);
     return result;

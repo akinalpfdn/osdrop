@@ -105,6 +105,8 @@ public:
     void on_motion(const DeviceId& device, const protocol::PointerMotion& motion) override {
         motions.emplace_back(device, motion);
     }
+    void on_window_motion(const DeviceId& /*device*/,
+                          const protocol::WindowMotion& /*motion*/) override {}
     void on_video(const DeviceId& device, const protocol::VideoFragment& fragment) override {
         videos.push_back({.device = device,
                           .header = fragment,
@@ -169,6 +171,7 @@ public:
         }
         if (windows != nullptr) {
             windows->set_window_sources(state.window_sources());
+            windows->set_controllers(state.controllers());
         }
     }
     void on_pairing_code(ConnectionId connection, std::uint32_t code, const crypto::Key& /*key*/,
@@ -193,6 +196,9 @@ public:
         closed;
     std::vector<std::pair<std::uint32_t, std::optional<protocol::WindowReturnReason>>> returned;
     std::vector<std::uint32_t> keyframes_needed;
+    std::vector<control::Injection> inputs;
+    std::vector<std::pair<bool, bool>> presences; ///< hovered, keyboard
+    std::vector<protocol::CursorKind> cursors;
 
     void on_window_returned(std::uint32_t window_id,
                             std::optional<protocol::WindowReturnReason> reason) override {
@@ -200,6 +206,15 @@ public:
     }
     void on_keyframe_needed(std::uint32_t window_id) override {
         keyframes_needed.push_back(window_id);
+    }
+    void on_window_presence(std::uint32_t /*window_id*/, bool hovered, bool keyboard) override {
+        presences.emplace_back(hovered, keyboard);
+    }
+    void on_window_input(std::uint32_t /*window_id*/, const control::Injection& input) override {
+        inputs.push_back(input);
+    }
+    void on_window_cursor(const window::ShownWindowId& /*id*/, protocol::CursorKind kind) override {
+        cursors.push_back(kind);
     }
     void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
                           const std::string& app_name) override {
@@ -390,7 +405,8 @@ public:
                   const transfer::TransferTunables& transfer_tunables = {},
                   const control::ControlTunables& control_tunables = {}, bool with_control = true)
         : random(seed), identity(key_pair(random)), transport(network, index),
-          windows(group_state ? std::make_unique<window::SharedWindows>(window::WindowTunables{},
+          windows(group_state ? std::make_unique<window::SharedWindows>(config.platform,
+                                                                        window::WindowTunables{},
                                                                         windows_observer, observer)
                               : nullptr),
           control(group_state && with_control

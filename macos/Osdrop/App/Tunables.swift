@@ -152,6 +152,11 @@ enum Tunables {
         /// The largest picture the hardware H.264 encoder takes (measured on an M3, 2026-12-31:
         /// 4096×2304 works, 4096×2560 and 5120×2880 are refused).
         static let largestPicture = DisplaySize(width: 4096, height: 2304)
+        /// After someone used this Mac's own mouse or keyboard, input from the computer showing a
+        /// window waits this long.
+        static let localInputPause: Duration = .seconds(1)
+        /// How often the cursor's shape is read while the other computer's cursor is over a window.
+        static let cursorCheckInterval: Duration = .milliseconds(50)
         /// Smaller windows get a display of this size (points).
         static let smallestDisplay = DisplaySize(width: 640, height: 480)
     }
