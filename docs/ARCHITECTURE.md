@@ -224,8 +224,8 @@ what was dropped on a phone's corner.
 
 ## Shared windows
 
-Phase 24, in progress: `core` is built; the platforms do not capture or show windows yet, and none
-announces the feature.
+Phase 24, in progress: `core` and the Mac's side of sending a window are built. No platform shows
+windows yet, so none announces the feature and the Mac's menu does not offer it.
 
 - **Layer** (`core/src/window`). `SharedWindows` is both parts of every computer: the owner, where
   the app runs, and the viewer, which shows the window. It numbers windows, keeps their look, carries
@@ -242,6 +242,19 @@ announces the feature.
 - **C API.** `osdrop_mesh_share_window` and the calls after it; frames are copied and sent
   asynchronously, so an encoder's thread never waits for the network. The windows permission is kept
   in the group state, but `osdrop_permissions` gets its field with the switches in both apps.
+- **Mac, sending** (`Features/Windows`). `WindowSharingController` finds the front window through
+  Accessibility, makes a *stage* for it, moves it there and starts its picture. A stage is a virtual
+  display (`CGVirtualDisplay`, private API behind `VirtualDisplayProviding`) as large as the window
+  and a menu bar, at two pixels per point, or one when the encoder (4096×2304) cannot take two. It
+  sits diagonally off a corner of the desktop, so the cursor does not wander onto it and every edge
+  stays free for crossing; the screens reported to other computers leave it out. A display that
+  shares its unit number with another is never used: ScreenCaptureKit could capture the other one.
+- **Mac, the picture.** `WindowPipeline` captures the stage with ScreenCaptureKit and encodes it with
+  VideoToolbox without copying pixels. A keyframe request for a still window encodes the last frame
+  again.
+- **Mac, coming back.** Every way out puts the window on its old place first and removes the stage
+  afterwards: the user, the other computer, a failed picture, sleep, quitting and a restart of the
+  group. If Osdrop is killed, macOS removes the display with it and moves the window to another one.
 
 ## Android app
 

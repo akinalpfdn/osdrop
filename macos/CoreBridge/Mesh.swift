@@ -428,7 +428,12 @@ public final class Mesh: Sendable {
         _ = handle.withPointer { osdrop_mesh_cancel_transfer($0, id) }
     }
 
-    private func check(_ result: osdrop_result?) throws(CoreError) {
+    /// `nil` once the mesh is destroyed; for the commands in other files.
+    func withHandle(_ body: (OpaquePointer) -> osdrop_result) -> osdrop_result? {
+        handle.withPointer(body)
+    }
+
+    func check(_ result: osdrop_result?) throws(CoreError) {
         guard let result else { throw .invalidState }
         if let error = CoreError(result: result) { throw error }
     }
@@ -632,6 +637,12 @@ private final class MeshCallbackBox: Sendable {
             }
             MeshCallbackBox.from(context)?.continuation.yield(
                 .sendArrived(deviceID(device), sendID: sendID, items: arriving))
+        }
+        callbacks.window_returned = { context, id, reason in
+            MeshCallbackBox.from(context)?.continuation.yield(.windowReturned(id, WindowReturnReason(reason)))
+        }
+        callbacks.window_keyframe_needed = { context, id in
+            MeshCallbackBox.from(context)?.continuation.yield(.windowKeyframeNeeded(id))
         }
         callbacks.send_finished = { context, device, sendID, outcome in
             guard let device else { return }

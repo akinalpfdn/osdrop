@@ -154,9 +154,9 @@ struct InjectionWindowHardwareTests {
     }
 }
 
-/// A floating window with a scrolling text view and a password field, placed on the main display.
+/// A floating window with a scrolling text view and a password field, first on the main display.
 @MainActor
-private final class TestWindow {
+final class TestWindow {
     let window: NSWindow
     let scrollView = NSTextView.scrollableTextView()
     let passwordField = NSSecureTextField(frame: NSRect(x: 20, y: 20, width: 360, height: 24))

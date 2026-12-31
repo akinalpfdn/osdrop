@@ -54,7 +54,7 @@ struct ScreenObservers {
 
 @MainActor
 final class CGScreenDescriber: ScreenDescribing {
-    private static let maximumDisplays: UInt32 = 32
+    private nonisolated static let maximumDisplays: UInt32 = 32
 
     private var observers = ScreenObservers()
     nonisolated(unsafe) private var observer: NSObjectProtocol?
@@ -85,13 +85,21 @@ final class CGScreenDescriber: ScreenDescribing {
     }
 
     func screens() -> [ScreenDescription] {
-        var displays = [CGDirectDisplayID](repeating: 0, count: Int(Self.maximumDisplays))
+        Self.userDisplays().map(Self.describe)
+    }
+
+    /// The displays the user sees, the main one first: not those Osdrop makes for shared windows,
+    /// which no cursor should cross to.
+    nonisolated static func userDisplays() -> [CGDirectDisplayID] {
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(maximumDisplays))
         var count: UInt32 = 0
-        guard CGGetActiveDisplayList(Self.maximumDisplays, &displays, &count) == .success else {
+        guard CGGetActiveDisplayList(maximumDisplays, &displays, &count) == .success else {
             Log.screens.error("Listing displays failed")
             return []
         }
-        return displays.prefix(Int(count)).map(Self.describe)
+        return displays.prefix(Int(count)).filter {
+            CGDisplayVendorNumber($0) != VirtualDisplayIdentity.osdropVendorID
+        }
     }
 
     /// The display's UUID, stable across reboots and reconnections.

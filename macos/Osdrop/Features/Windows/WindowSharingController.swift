@@ -1,0 +1,323 @@
+import CoreBridge
+import CoreGraphics
+import Observation
+
+/// What sharing windows needs. The app passes the real services; tests pass fakes.
+struct WindowServices: Sendable {
+    let makeFinder: @MainActor @Sendable () -> any AppWindowFinding
+    let makeStaging: @MainActor @Sendable () -> any WindowStaging
+    let makePermission: @MainActor @Sendable () -> any ScreenRecordingPermissionChecking
+    let isTrusted: @MainActor @Sendable () -> Bool
+    /// The frames of the displays the user sees, the main one first.
+    let displays: @MainActor @Sendable () -> [CGRect]
+    let captures: any ScreenCaptureMaking
+    let encoders: any VideoEncoderMaking
+}
+
+/// Why a window was not sent, or came back by itself, as the menu explains it.
+enum WindowNotice: Equatable {
+    case needsAccessibility
+    case needsScreenRecording
+    case noWindow
+    case fullScreen
+    /// The app did not let Osdrop move its window.
+    case cannotMove
+    case tooMany
+    /// The other computer does not take windows from this Mac.
+    case refused(name: String)
+    case needsUpdate(name: String)
+    case disconnected(name: String)
+    /// The window's display, picture or the other computer failed.
+    case failed
+}
+
+/// Windows of this Mac shown on other computers (DEVPLAN Phase 24): moves a window to a display
+/// nobody sees, sends that display's picture, and puts the window back on every way out.
+@MainActor
+@Observable
+final class WindowSharingController {
+    /// A window on another computer.
+    struct SharedWindow: Identifiable, Equatable {
+        let id: UInt32
+        let device: DeviceID
+        let appName: String
+        fileprivate(set) var title: String
+    }
+
+    /// What it takes to put a window back.
+    private struct Active {
+        let window: any AppWindow
+        let original: CGRect
+        let stage: any WindowStage
+        let slot: Int
+        let pipeline: WindowPipeline
+        var look: WindowLook
+    }
+
+    private(set) var windows: [SharedWindow] = []
+    private(set) var notice: WindowNotice?
+    /// A window is on its way; one at a time.
+    private(set) var isSending = false
+
+    private let mesh: any WindowDriving
+    private let services: WindowServices
+    private let nameOf: (DeviceID) -> String
+    private let finder: any AppWindowFinding
+    private let permission: any ScreenRecordingPermissionChecking
+    @ObservationIgnored private lazy var staging = services.makeStaging()
+    private var active: [UInt32: Active] = [:]
+    /// Windows core gave back before `send` heard their ID.
+    private var returnedEarly: [UInt32: WindowReturnReason] = [:]
+    /// Counts up when everything is brought back, so a window on its way then does not go on.
+    private var generation = 0
+
+    init(mesh: any WindowDriving, services: WindowServices, nameOf: @escaping (DeviceID) -> String) {
+        self.mesh = mesh
+        self.services = services
+        self.nameOf = nameOf
+        finder = services.makeFinder()
+        permission = services.makePermission()
+    }
+
+    // MARK: - Commands
+
+    /// The name of the window `send` would take, for the menu; nil without one.
+    func candidateTitle() -> String? {
+        guard services.isTrusted(), let window = finder.frontWindow() else { return nil }
+        return window.title.isEmpty ? window.appName : window.title
+    }
+
+    /// Shows the front window on `device`.
+    func send(to device: DeviceID) async {
+        guard !isSending else { return }
+        isSending = true
+        notice = nil
+        defer {
+            isSending = false
+            returnedEarly.removeAll()
+        }
+        do throws(WindowNoticeError) {
+            try await sendFrontWindow(to: device)
+        } catch {
+            Log.windows.error("Sending a window failed: \(String(describing: error.notice), privacy: .public)")
+            notice = error.notice
+        }
+    }
+
+    func bringBack(_ id: UInt32) {
+        let window = active[id]?.window
+        end(id, telling: .broughtBack)
+        window?.raise()
+    }
+
+    /// Puts every window back at once: the Mac goes to sleep, Osdrop quits or the group restarts.
+    func bringAllBack() {
+        generation += 1
+        for id in active.keys {
+            end(id, telling: .broughtBack)
+        }
+    }
+
+    func dismissNotice() {
+        notice = nil
+    }
+
+    // MARK: - From core
+
+    func returned(_ id: UInt32, _ reason: WindowReturnReason) {
+        guard let window = windows.first(where: { $0.id == id }) else {
+            if isSending {
+                returnedEarly[id] = reason
+            }
+            return
+        }
+        end(id, telling: nil)
+        notice = Self.notice(for: reason, name: nameOf(window.device))
+    }
+
+    func keyframeNeeded(_ id: UInt32) {
+        active[id]?.pipeline.requestKeyframe()
+    }
+
+    // MARK: - Sending
+
+    private struct WindowNoticeError: Error {
+        let notice: WindowNotice
+        init(_ notice: WindowNotice) { self.notice = notice }
+    }
+
+    private func sendFrontWindow(to device: DeviceID) async throws(WindowNoticeError) {
+        let started = generation
+        guard services.isTrusted() else { throw WindowNoticeError(.needsAccessibility) }
+        guard permission.isGranted else {
+            permission.request()
+            throw WindowNoticeError(.needsScreenRecording)
+        }
+        guard let window = finder.frontWindow(), let original = window.frame else {
+            throw WindowNoticeError(.noWindow)
+        }
+        guard !window.isFullScreen else { throw WindowNoticeError(.fullScreen) }
+        let taken = Set(active.values.map(\.slot))
+        guard let slot = (0..<Tunables.Windows.maximumShared).first(where: { !taken.contains($0) }) else {
+            throw WindowNoticeError(.tooMany)
+        }
+
+        let stage: any WindowStage
+        do {
+            stage = try await staging.makeStage(for: original.size, slot: slot)
+        } catch {
+            Log.windows.error("No display for a window: \(String(describing: error), privacy: .public)")
+            throw WindowNoticeError(.failed)
+        }
+        // From here on every failure puts the window back before the display goes.
+        do throws(WindowNoticeError) {
+            guard generation == started else { throw WindowNoticeError(.failed) }
+            guard window.setFrame(stage.windowFrame) else { throw WindowNoticeError(.cannotMove) }
+            window.raise()
+            try await show(window, original: original, on: stage, slot: slot, at: device, started: started)
+        } catch {
+            putBack(window, to: original)
+            stage.close()
+            throw error
+        }
+    }
+
+    private func show(
+        _ window: any AppWindow, original: CGRect, on stage: any WindowStage, slot: Int, at device: DeviceID,
+        started: Int
+    ) async throws(WindowNoticeError) {
+        let title = WireText.cut(window.title, toBytes: 255)
+        let appName = DeviceName.clean(window.appName)
+        let look = WindowLook(
+            pixelWidth: UInt16(clamping: stage.size.pixels.width),
+            pixelHeight: UInt16(clamping: stage.size.pixels.height), scalePercent: UInt16(stage.size.scale * 100),
+            title: title)
+        let id: UInt32
+        do throws(CoreError) {
+            id = try await mesh.shareWindow(look, appName: appName, with: device)
+        } catch {
+            throw WindowNoticeError(Self.notice(for: error, name: nameOf(device)))
+        }
+        if let reason = returnedEarly[id] {
+            throw WindowNoticeError(Self.notice(for: reason, name: nameOf(device)) ?? .failed)
+        }
+        let pipeline = WindowPipeline(
+            displayID: stage.displayID, size: stage.size.pixels, captures: services.captures,
+            encoders: services.encoders, sink: { [mesh] frame in mesh.sendWindowFrame(id, frame) },
+            onFailure: { [weak self] failure in
+                Task { @MainActor in self?.pictureFailed(id, failure) }
+            })
+        guard generation == started else {
+            close(id, .broughtBack)
+            throw WindowNoticeError(.failed)
+        }
+        active[id] = Active(
+            window: window, original: original, stage: stage, slot: slot, pipeline: pipeline, look: look)
+        windows.append(SharedWindow(id: id, device: device, appName: appName, title: title))
+        window.follow { [weak self] change in self?.changed(id, change) }
+        do {
+            try await pipeline.start()
+        } catch {
+            pictureFailed(id, error)
+        }
+    }
+
+    // MARK: - While shared
+
+    private func changed(_ id: UInt32, _ change: AppWindowChange) {
+        guard var entry = active[id] else { return }
+        switch change {
+        case .closed:
+            end(id, telling: .appClosed)
+        case .title:
+            let title = WireText.cut(entry.window.title, toBytes: 255)
+            guard title != entry.look.title else { return }
+            entry.look.title = title
+            active[id] = entry
+            if let index = windows.firstIndex(where: { $0.id == id }) {
+                windows[index].title = title
+            }
+            let look = entry.look
+            Task { [mesh] in
+                do throws(CoreError) {
+                    try await mesh.updateWindow(id, look)
+                } catch {
+                    Log.windows.info("A title was not sent: \(String(describing: error), privacy: .public)")
+                }
+            }
+        }
+    }
+
+    private func pictureFailed(_ id: UInt32, _ failure: WindowPipelineFailure) {
+        guard active[id] != nil else { return }  // its display went with it
+        Log.windows.error("A window's picture failed: \(String(describing: failure), privacy: .public)")
+        end(id, telling: .failed)
+        notice = failure == .capture(.permissionDenied) ? .needsScreenRecording : .failed
+    }
+
+    // MARK: - Ending
+
+    /// Puts the window back and removes its display, at once; `reason` tells the other computer.
+    private func end(_ id: UInt32, telling reason: WindowCloseReason?) {
+        guard let entry = active.removeValue(forKey: id) else { return }
+        windows.removeAll { $0.id == id }
+        entry.window.stopFollowing()
+        if reason != .appClosed {
+            putBack(entry.window, to: entry.original)
+        }
+        entry.stage.close()
+        let pipeline = entry.pipeline
+        Task { await pipeline.stop() }
+        if let reason {
+            close(id, reason)
+        }
+    }
+
+    private func close(_ id: UInt32, _ reason: WindowCloseReason) {
+        Task { [mesh] in
+            do throws(CoreError) {
+                try await mesh.closeWindow(id, reason)
+            } catch {
+                // It ended on the other side at the same moment, or its session did.
+                Log.windows.info("Closing a window: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    private func putBack(_ window: any AppWindow, to original: CGRect) {
+        let frame = Self.reachable(original, on: services.displays())
+        if !window.setFrame(frame) {
+            // Its display goes next, and macOS moves the window to another one.
+            Log.windows.error("A window did not go back to its place")
+        }
+    }
+
+    /// `frame`, or the same size on the main display when its own display went away meanwhile.
+    static func reachable(_ frame: CGRect, on displays: [CGRect]) -> CGRect {
+        guard let main = displays.first, !displays.contains(where: { $0.intersects(frame) }) else { return frame }
+        let size = CGSize(width: min(frame.width, main.width), height: min(frame.height, main.height))
+        return CGRect(
+            x: main.midX - size.width / 2, y: main.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    // MARK: - Notices
+
+    private static func notice(for error: CoreError, name: String) -> WindowNotice {
+        switch error {
+        case .unsupportedVersion: .needsUpdate(name: name)
+        case .notPermitted: .refused(name: name)
+        case .invalidState: .disconnected(name: name)
+        case .peerBusy: .tooMany
+        default: .failed
+        }
+    }
+
+    private static func notice(for reason: WindowReturnReason, name: String) -> WindowNotice? {
+        switch reason {
+        case .closedByUser: nil
+        case .notPermitted, .busy: .refused(name: name)
+        case .disconnected: .disconnected(name: name)
+        case .failed: .failed
+        }
+    }
+}

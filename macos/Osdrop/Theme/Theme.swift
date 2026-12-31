@@ -124,6 +124,8 @@ enum Theme {
         static let clipboard = "doc.on.clipboard"
         static let advanced = "wrench.and.screwdriver"
         static let quit = "power"
+        /// A window of this Mac on another computer.
+        static let window = "macwindow"
         static let sending = "arrow.up.circle"
         static let receiving = "arrow.down.circle"
         static let cancel = "xmark.circle.fill"

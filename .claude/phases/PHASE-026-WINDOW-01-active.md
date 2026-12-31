@@ -13,7 +13,7 @@ A window of a Mac app, sent from the menu, opens as a window on the PC and is us
 - [x] Protocol: messages that open, resize and close a shared window, and an encrypted video stream with keys of its own. Decoders are fuzzed and fixtures cover them.
 - [ ] The PC shows the picture in an ordinary window with the app's name and icon; closing it brings the window back to the Mac.
 - [ ] The window takes input like any window of the PC: the cursor stays the PC's, a click gives the window the keyboard, and its mouse, scroll and key events go to the Mac, which injects them at the matching point of the virtual display. It works with the mouse on either computer.
-- [ ] The virtual display stays out of the arrangement.
+- [x] The virtual display stays out of the arrangement.
 - [ ] The window comes back to the Mac's own screen when the PC disconnects, either computer sleeps or Osdrop quits or crashes.
 - [ ] A permission per device for sharing windows, enforced by the receiving `core`.
 
@@ -37,3 +37,11 @@ A window of a Mac app, sent from the menu, opens as a window on the PC and is us
   the measurement above, and the cursor's shape.
 - `osdrop_permissions` gets a `windows` field together with the switches in both apps: the struct is mirrored in
   C# (`NativePermissions`), so both must change at once.
+- 2026-12-31, Mac: sending a window is built and unit tested (stage, moving and putting back, picture, menu,
+  Screen Recording permission). The menu shows it only for members that announce the windows feature, so not yet.
+- 2026-12-31, measured on the M3 Air (macOS 27) with `SharedWindowHardwareTests`: the display is ready after 1.3 s
+  exactly off the corner asked for, the user's displays do not move and nothing is left behind; a click and keys
+  reach a window on it, also while this Mac's own input is captured, and the capture goes on; the picture gives
+  59 frames in a second of typing and answers a keyframe request while still. Its menu bar is 30 points high.
+  Open: whether macOS moves the cursor when the display comes and goes (the mouse was probably touched; the test
+  now counts physical movements).

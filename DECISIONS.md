@@ -942,3 +942,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** Phase 24's Wi-Fi measurements show loss after keyframes.
 
 ---
+
+## 2026-12-31 — A shared Mac window gets a display of its own, off a corner of the desktop
+**Chosen:** One virtual display per window, sized to the window plus a menu bar, placed diagonally off a corner of the user's displays, set for the session only and left out of the screens other computers see. The whole display is captured, menu bar included. Osplay's provider, capture, encoder and pipeline are copied from its commit `a0dba1ad486dbf2fa960b6812551500795c9023a`, with its guard against displays that share a unit number.
+**Alternatives:** One large virtual display for every window; capturing the window alone (`SCContentFilter(desktopIndependentWindow:)`); a display beside the desktop, where macOS puts a new one.
+**Why:** A display of its own keeps windows from covering each other and makes resizing one of them independent of the rest. Capturing the window alone leaves out its menus, popups and dialogs, and the other computer would have no way to the app's menu bar. A display along an edge catches the user's cursor and blocks the crossing to another computer there.
+**Trade-offs:** The menu bar takes room in the picture. Making a display makes macOS rearrange for a moment. The encoder's limit (measured: 4096×2304 on an M3) means windows larger than 2048×1152 points are captured at one pixel per point.
+**Revisit if:** macOS does not keep a display that touches the others in one point only, or the text of large windows is too soft.
+
+---

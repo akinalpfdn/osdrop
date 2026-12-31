@@ -1,0 +1,319 @@
+import CoreBridge
+import CoreGraphics
+import CoreMedia
+import Foundation
+import Testing
+
+@testable import Osdrop
+
+/// Sending a window and every way it comes back, with a window, display and mesh in memory.
+@MainActor
+@Suite("Window sharing")
+struct WindowSharingTests {
+    private let finder = FakeWindowFinder()
+    private let staging = FakeStaging()
+    private let permission = FakeRecordingPermission()
+    private let captures = FakeCaptures()
+    private let mesh = FakeWindowMesh()
+    private let pc = GroupFixture.pc
+
+    private func makeController(trusted: Bool = true) -> WindowSharingController {
+        WindowSharingController(
+            mesh: mesh,
+            services: .fake(
+                finder: finder, staging: staging, permission: permission, trusted: trusted, captures: captures),
+            nameOf: { _ in "PC" })
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(condition())
+    }
+
+    private func expectWindowBack(_ window: FakeWindow) {
+        #expect(window.frame == FakeWindow.original)
+        #expect(window.changed == nil)
+        #expect(staging.open.isEmpty, "its display is gone")
+    }
+
+    @Test("The front window moves to its own display and its picture goes to the other computer")
+    func sendsTheFrontWindow() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        #expect(controller.candidateTitle() == "main.swift")
+        await controller.send(to: pc)
+
+        #expect(controller.notice == nil)
+        #expect(controller.windows.map(\.title) == ["main.swift"])
+        #expect(window.frame == CGRect(x: 1470, y: 981, width: 900, height: 600))
+        let look = WindowLook(pixelWidth: 1800, pixelHeight: 1260, scalePercent: 200, title: "main.swift")
+        #expect(mesh.calls == [.share(look, appName: "Editor", pc)])
+        #expect(captures.configurations.first?.displayID == 101)
+        #expect(captures.configurations.first?.width == 1800)
+
+        let buffer = try makeFrame(width: 64, height: 64, shade: 0)
+        captures.captures[0].send(.frame(CapturedFrame(pixelBuffer: buffer, presentationTime: .zero)))
+        #expect(mesh.frames.map(\.frame.isKeyframe) == [true], "the first frame decodes on its own")
+        controller.keyframeNeeded(1)
+        try await waitUntil { mesh.frames.count == 2 }
+        #expect(mesh.frames[1].frame.isKeyframe, "a still window is encoded again")
+    }
+
+    @Test("Bringing a window back restores its place before its display goes")
+    func bringsBack() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        staging.onClose = { #expect(window.frame == FakeWindow.original) }
+        controller.bringBack(1)
+        expectWindowBack(window)
+        #expect(controller.windows.isEmpty)
+        try await waitUntil { mesh.calls.contains(.close(1, .broughtBack)) && captures.captures[0].isStopped }
+    }
+
+    @Test(
+        "The other computer gives a window back; the user hears why unless someone closed it",
+        arguments: [
+            (WindowReturnReason.closedByUser, WindowNotice?.none), (.disconnected, .disconnected(name: "PC")),
+            (.notPermitted, .refused(name: "PC")), (.failed, .failed),
+        ])
+    func returned(_ reason: WindowReturnReason, _ notice: WindowNotice?) async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        controller.returned(1, reason)
+        expectWindowBack(window)
+        #expect(controller.notice == notice)
+        #expect(mesh.calls.count == 1, "the other computer already knows")
+    }
+
+    @Test("A window given back before its ID is known does not stay on the hidden display")
+    func returnedEarly() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        mesh.beforeReturning { id in await MainActor.run { controller.returned(id, .busy) } }
+        await controller.send(to: pc)
+        expectWindowBack(window)
+        #expect(controller.windows.isEmpty)
+        #expect(controller.notice == .refused(name: "PC"))
+    }
+
+    @Test("Quitting or sleeping puts every window back at once")
+    func bringsAllBack() async throws {
+        let controller = makeController()
+        let first = try #require(finder.window)
+        await controller.send(to: pc)
+        let second = FakeWindow()
+        finder.window = second
+        await controller.send(to: pc)
+        #expect(staging.slots == [0, 1], "each has a corner of its own")
+        controller.bringAllBack()
+        expectWindowBack(first)
+        expectWindowBack(second)
+    }
+
+    @Test("Quitting while a window is on its way still puts it back")
+    func bringsBackAWindowOnItsWay() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        staging.whileMaking = { controller.bringAllBack() }
+        await controller.send(to: pc)
+        expectWindowBack(window)
+        #expect(controller.windows.isEmpty)
+
+        staging.whileMaking = nil
+        mesh.beforeReturning { _ in await MainActor.run { controller.bringAllBack() } }
+        await controller.send(to: pc)
+        expectWindowBack(window)
+        #expect(controller.windows.isEmpty)
+        try await waitUntil { mesh.calls.contains(.close(1, .broughtBack)) }
+    }
+
+    @Test("A window its app closes is closed on the other computer and not moved")
+    func appClosesTheWindow() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        let shared = window.frame
+        window.changed?(.closed)
+        #expect(window.frame == shared)
+        #expect(staging.open.isEmpty)
+        try await waitUntil { mesh.calls.contains(.close(1, .appClosed)) }
+    }
+
+    @Test("A new title reaches the other computer, cut to what may travel")
+    func titleChanges() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        window.title = String(repeating: "ğ", count: 200)
+        window.changed?(.title)
+        #expect(controller.windows[0].title.utf8.count == 254)
+        try await waitUntil { mesh.calls.count == 2 }
+        window.changed?(.title)
+        #expect(controller.windows[0].title.utf8.count == 254)
+    }
+
+    @Test("A picture that fails brings the window back and says so")
+    func pictureFails() async throws {
+        let controller = makeController()
+        let window = try #require(finder.window)
+        await controller.send(to: pc)
+        captures.captures[0].send(.stopped(.stoppedBySystem))
+        try await waitUntil { controller.notice == .failed }
+        expectWindowBack(window)
+
+        captures.fail(with: .permissionDenied)
+        await controller.send(to: pc)
+        expectWindowBack(window)
+        #expect(controller.notice == .needsScreenRecording)
+    }
+
+    @Test("What keeps a window from leaving is explained, and the window stays where it was")
+    func explainsFailures() async throws {
+        let untrusted = makeController(trusted: false)
+        await untrusted.send(to: pc)
+        #expect(untrusted.notice == .needsAccessibility)
+        #expect(untrusted.candidateTitle() == nil)
+
+        let controller = makeController()
+        let window = try #require(finder.window)
+        permission.isGranted = false
+        await controller.send(to: pc)
+        #expect(controller.notice == .needsScreenRecording)
+        #expect(permission.requests == 1)
+        permission.isGranted = true
+
+        window.isFullScreen = true
+        await controller.send(to: pc)
+        #expect(controller.notice == .fullScreen)
+        window.isFullScreen = false
+
+        window.refusesToMove = true
+        await controller.send(to: pc)
+        #expect(controller.notice == .cannotMove)
+        #expect(staging.open.isEmpty)
+        window.refusesToMove = false
+
+        staging.error = .notPlaced
+        await controller.send(to: pc)
+        #expect(controller.notice == .failed)
+        staging.error = nil
+
+        for (error, notice) in [
+            (CoreError.unsupportedVersion, WindowNotice.needsUpdate(name: "PC")),
+            (.notPermitted, .refused(name: "PC")), (.invalidState, .disconnected(name: "PC")),
+        ] {
+            mesh.fail(with: error)
+            await controller.send(to: pc)
+            #expect(controller.notice == notice)
+            expectWindowBack(window)
+        }
+        mesh.fail(with: nil)
+
+        finder.window = nil
+        await controller.send(to: pc)
+        #expect(controller.notice == .noWindow)
+        controller.dismissNotice()
+        #expect(controller.notice == nil)
+    }
+
+    @Test("At most four windows are away at once")
+    func limitsWindows() async throws {
+        let controller = makeController()
+        for _ in 0..<Tunables.Windows.maximumShared {
+            finder.window = FakeWindow()
+            await controller.send(to: pc)
+        }
+        #expect(Set(staging.slots) == [0, 1, 2, 3])
+        await controller.send(to: pc)
+        #expect(controller.notice == .tooMany)
+        controller.bringBack(2)
+        await controller.send(to: pc)
+        #expect(staging.slots.last == 1, "the corner that became free")
+    }
+
+    @Test("A window whose display went away meanwhile comes back to the main one")
+    func reachablePlace() {
+        let main = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let away = CGRect(x: 3000, y: 100, width: 2000, height: 500)
+        #expect(WindowSharingController.reachable(FakeWindow.original, on: [main]) == FakeWindow.original)
+        #expect(
+            WindowSharingController.reachable(away, on: [main]) == CGRect(x: 0, y: 228, width: 1470, height: 500))
+        #expect(WindowSharingController.reachable(away, on: []) == away)
+    }
+}
+
+@Suite("The display of a shared window")
+struct WindowStageTests {
+    @Test("It holds the window and a menu bar, at two pixels per point while the encoder can")
+    func stageSizes() {
+        let editor = StageSize(window: CGSize(width: 1301, height: 800))
+        #expect(editor.points == DisplaySize(width: 1302, height: 830))
+        #expect(editor.pixels == DisplaySize(width: 2604, height: 1660))
+        let large = StageSize(window: CGSize(width: 2560, height: 1400))
+        #expect(large.scale == 1)
+        #expect(large.pixels == DisplaySize(width: 2560, height: 1430))
+        #expect(StageSize(window: CGSize(width: 100, height: 50)).points == Tunables.Windows.smallestDisplay)
+        #expect(StageSize(window: CGSize(width: 9000, height: 9000)).pixels == Tunables.Windows.largestPicture)
+    }
+
+    @Test("It touches the user's displays in one point and covers none of them")
+    func cornersStayFree() throws {
+        // A MacBook with an external display above and to the left, and one to the right.
+        let displays = [
+            CGRect(x: 0, y: 0, width: 1470, height: 956), CGRect(x: -500, y: -1440, width: 2560, height: 1440),
+            CGRect(x: 1470, y: 200, width: 1920, height: 1080),
+        ]
+        let size = CGSize(width: 1300, height: 826)
+        var placed: [CGRect] = []
+        for corner in DisplayCorner.allCases {
+            let origin = try #require(corner.origin(for: size, around: displays))
+            let frame = CGRect(origin: origin, size: size)
+            for display in displays + placed {
+                #expect(frame.intersection(display).isEmpty, "\(corner)")
+            }
+            let touched = displays.filter { !frame.intersection($0).isNull }
+            #expect(touched.count == 1, "macOS keeps every display attached to another")
+            #expect(touched.allSatisfy { frame.intersection($0).size == .zero })
+            placed.append(frame)
+        }
+        #expect(DisplayCorner.bottomRight.origin(for: size, around: []) == nil)
+    }
+
+    @Test("A display that shares another's number is told apart from one whose number is unknown")
+    func unitNumbers() {
+        #expect(DisplayUnits.collides(5, units: [1: 0, 5: 3]) == false)
+        #expect(DisplayUnits.collides(5, units: [1: 0, 4: 3, 5: 3]) == true)
+        #expect(DisplayUnits.collides(5, units: [1: 0]) == nil)
+    }
+
+    @Test("Every window display has its own identity, set to render each pixel once")
+    func configuration() throws {
+        let identities = (0..<4).map { VirtualDisplayIdentity.window(slot: $0) }
+        #expect(Set(identities).count == 4)
+        #expect(identities.allSatisfy { $0.serialNumber != 0 })
+        let retina = try VirtualDisplayConfiguration(
+            name: "Osdrop", identity: identities[0], pixelSize: DisplaySize(width: 2600, height: 1650),
+            refreshRate: 60, physicalSizeMillimeters: CGSize(width: 600, height: 381), isHiDPI: true)
+        #expect(retina.resolution.points == DisplaySize(width: 1300, height: 825))
+        #expect(retina.resolution.pixels == retina.pixelSize)
+        #expect(retina.modes.contains(retina.resolution.points))
+        #expect(throws: VirtualDisplayError.invalidConfiguration(.pixelSizeOutOfRange)) {
+            try VirtualDisplayConfiguration(
+                name: "Osdrop", identity: identities[0], pixelSize: DisplaySize(width: 100, height: 100),
+                refreshRate: 60, physicalSizeMillimeters: CGSize(width: 10, height: 10), isHiDPI: false)
+        }
+    }
+
+    @Test("A frame keeps its age on core's clock; bitrates stay within limits")
+    func clockAndBitrate() {
+        #expect(CaptureClock.coreMicroseconds(fromHostMicroseconds: 900, hostNow: 1_000, coreNow: 50_000) == 49_900)
+        #expect(CaptureClock.coreMicroseconds(fromHostMicroseconds: 2_000, hostNow: 1_000, coreNow: 5) == 5)
+        #expect(WindowPipeline.bitrateKbps(for: DisplaySize(width: 2940, height: 1912)) == 33_727)
+        #expect(WindowPipeline.bitrateKbps(for: DisplaySize(width: 640, height: 480)) == 2_000)
+        #expect(WireText.cut("a\u{7}b\nc", toBytes: 2) == "ab")
+    }
+}

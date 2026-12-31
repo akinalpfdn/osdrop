@@ -13,6 +13,7 @@ struct GroupServices: Sendable {
     let deviceName: String
     let clipboard: ClipboardServices
     let input: InputServices
+    let windows: WindowServices
     let notifier: any TransferNotifying
 }
 
@@ -104,6 +105,10 @@ final class GroupController {
     /// A phone started sending files to this Mac (its corner box opens).
     @ObservationIgnored var onPhoneSend: ((DeviceID) -> Void)?
     private(set) var input: InputController?
+    /// This Mac's windows on other computers.
+    private(set) var windows: WindowSharingController?
+    /// Connected members that show this Mac's windows.
+    private(set) var windowViewers: Set<DeviceID> = []
     /// Every member's monitors and placement, for the arrangement editor.
     private(set) var arrangement: [LayoutComputer] = []
 
@@ -155,6 +160,9 @@ final class GroupController {
         startClipboard(mesh)
         startTransfers(mesh)
         startInput(mesh)
+        windows = WindowSharingController(mesh: mesh, services: services.windows) { [weak self] device in
+            self?.name(of: device) ?? String(localized: "clipboard.otherComputer")
+        }
         deviceID = mesh.deviceID
         listenPort = mesh.listenPort
         services.settings.saveListenPort(mesh.listenPort)
@@ -189,6 +197,7 @@ final class GroupController {
     /// Ends every session before the Mac sleeps or Osdrop quits. A sleeping Mac also withdraws its
     /// advertisement, so members see it come back when it wakes and dial it themselves.
     func closeAll(sleeping: Bool) {
+        windows?.bringAllBack()  // before the sessions end, and before macOS stops Osdrop
         mesh?.closeAll(sleeping: sleeping)
         if sleeping {
             advertisement?.cancel()
@@ -207,6 +216,7 @@ final class GroupController {
     }
 
     func stop() {
+        windows?.bringAllBack()
         clipboard?.stop()
         input?.stop()
         tasks.forEach { $0.cancel() }
@@ -377,6 +387,8 @@ final class GroupController {
         transfers = nil
         sendInbox = nil
         input = nil
+        windows = nil
+        windowViewers = []
         members = []
         arrangement = []
         statistics = [:]
@@ -520,8 +532,13 @@ final class GroupController {
             guard connection == pairingConnection, let name = pairingName else { return }
             pairing = .failed(name: name, reason: PairingFailure(reason))
             pairingConnection = nil
-        case .peerConnected(let peer, _):
+        case .peerConnected(let peer, let features):
             unresponsive.remove(peer.deviceID)
+            if features.contains(.windows) {
+                windowViewers.insert(peer.deviceID)
+            } else {
+                windowViewers.remove(peer.deviceID)
+            }
             if peer.deviceID == pairingPeer, !isFailed(pairing) {
                 pairing = nil
                 pairingPeer = nil
@@ -531,6 +548,7 @@ final class GroupController {
         case .peerDisconnected(let device, _):
             statistics[device] = nil
             unresponsive.remove(device)
+            windowViewers.remove(device)
             refreshMembersLater()
         case .peerResponsive(let device, let responsive):
             if responsive {
@@ -564,6 +582,10 @@ final class GroupController {
             transfers?.handle(event)
         case .sendProgress:
             transfers?.handle(event)
+        case .windowReturned(let id, let reason):
+            windows?.returned(id, reason)
+        case .windowKeyframeNeeded(let id):
+            windows?.keyframeNeeded(id)
         case .offerReady:
             break  // core measures the drags it offers itself
         }

@@ -13,5 +13,9 @@ enum Log {
     static let mesh = Logger(subsystem: subsystem, category: "mesh")
     static let group = Logger(subsystem: subsystem, category: "group")
     static let clipboard = Logger(subsystem: subsystem, category: "clipboard")
+    static let virtualDisplay = Logger(subsystem: subsystem, category: "virtual-display")
+    static let capture = Logger(subsystem: subsystem, category: "capture")
+    static let encoding = Logger(subsystem: subsystem, category: "encoding")
+    static let windows = Logger(subsystem: subsystem, category: "windows")
     static let app = Logger(subsystem: subsystem, category: "app")
 }

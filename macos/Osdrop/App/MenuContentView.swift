@@ -35,6 +35,9 @@ struct MenuContentView: View {
 
             Divider()
             GroupMenuSection(controller: group)
+            if let windows = group.windows {
+                WindowsMenuSection(windows: windows, group: group)
+            }
 
             #if DEBUG
                 Divider()

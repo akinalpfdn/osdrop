@@ -60,6 +60,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
+        # CoreGraphics' private virtual display API, declared in one header (Phase 24).
+        SWIFT_OBJC_BRIDGING_HEADER: Osdrop/Services/VirtualDisplay/CGVirtualDisplayPrivate.h
   # Ends Osdrop if it hangs while capturing input, so the cursor always comes back (DEVPLAN,
   # input safety invariants). Lives next to the app's executable in Contents/MacOS.
   OsdropCaptureGuard:

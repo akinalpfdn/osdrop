@@ -138,6 +138,65 @@ enum Tunables {
         static let settle: Duration = .milliseconds(300)
     }
 
+    /// Windows of this Mac shown on another computer (DEVPLAN Phase 24).
+    enum Windows {
+        /// Core shares at most this many; each has a corner of the desktop for its display.
+        static let maximumShared = 4
+        static let frameRate = 60.0
+        /// The title bar of an app that stopped answering must not hold Osdrop up.
+        static let accessibilityTimeout: Float = 1
+        /// Added to a window's height for the menu bar of its display; the window then fills
+        /// whatever macOS leaves below the menu bar. 30 points on such a display (measured on
+        /// macOS 27, 2026-12-31).
+        static let menuBarHeight = 30
+        /// The largest picture the hardware H.264 encoder takes (measured on an M3, 2026-12-31:
+        /// 4096×2304 works, 4096×2560 and 5120×2880 are refused).
+        static let largestPicture = DisplaySize(width: 4096, height: 2304)
+        /// Smaller windows get a display of this size (points).
+        static let smallestDisplay = DisplaySize(width: 640, height: 480)
+    }
+
+    enum VirtualDisplay {
+        static let pixelWidthRange = 640...7680
+        static let pixelHeightRange = 480...4320
+        static let refreshRateRange = 24.0...240.0
+        /// Pixels per inch the display claims, which macOS only reports back.
+        static let pixelsPerInch = 110.0
+        /// How long to wait for a new display's modes, unit number and place to become visible.
+        static let readinessTimeout: Duration = .seconds(3)
+        static let readinessPollInterval: Duration = .milliseconds(50)
+        /// A display that got another display's unit number is made again with up to this many
+        /// spacer displays online (Osplay issue #71); each pushes its number up by one.
+        static let maximumSpacerCount = 8
+        static let spacerPixelSize = DisplaySize(width: 640, height: 480)
+        static let spacerSizeMillimeters = CGSize(width: 160, height: 120)
+        static let spacerRefreshRate = 60.0
+    }
+
+    enum Capture {
+        /// Buffers ScreenCaptureKit may have in flight; one stays with the encoder and one is kept
+        /// as the last frame for keyframe re-sends, so this must leave room for both.
+        static let queueDepth = 5
+        /// Capture may run this much faster than the display's refresh rate; the display itself
+        /// limits it to real changes, so this only absorbs timing jitter.
+        static let frameRateHeadroom = 2.0
+        /// A new virtual display appears in ScreenCaptureKit's list shortly after it is made.
+        static let displayLookupTimeout: Duration = .seconds(3)
+        static let displayLookupInterval: Duration = .milliseconds(100)
+    }
+
+    enum Encoding {
+        /// Osplay's High quality: about 34 Mbit/s for a 1470×956 window on a Retina scale.
+        static let bitsPerPixel = 0.1
+        static let bitrateRangeKbps = 2_000...80_000
+        /// Rate control may exceed the average by this factor within one second.
+        static let peakBitrateFactor = 1.5
+        /// Safety-net keyframe interval in seconds; keyframes normally come on request.
+        static let maximumKeyframeInterval = 60.0
+        /// Frames a P-frame may reference; decoders hold back as many as the stream allows.
+        static let referenceFrames = 1
+    }
+
     enum Network {
         /// How often the switch looks whether the user approved the helper in System Settings.
         static let approvalPoll: Duration = .seconds(2)
@@ -154,6 +213,9 @@ enum Tunables {
         /// System Settings › Privacy & Security › Local Network.
         static let localNetworkSettings = URL(
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+        /// System Settings › Privacy & Security › Screen & System Audio Recording.
+        static let screenRecordingSettings = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         /// macOS posts no reliable notification when Accessibility access changes, so it is
         /// re-read on this interval while the app runs.
         static let accessibilityPollInterval: Duration = .seconds(2)

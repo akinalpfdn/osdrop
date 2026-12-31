@@ -48,6 +48,8 @@ public struct MeshFeatures: OptionSet, Sendable, Hashable {
     public static let dragTarget = MeshFeatures(rawValue: OSDROP_FEATURE_DRAG_TARGET)
     public static let clipboard = MeshFeatures(rawValue: OSDROP_FEATURE_CLIPBOARD)
     public static let files = MeshFeatures(rawValue: OSDROP_FEATURE_FILES)
+    /// Shows windows other members share. Not in `all`: this computer does not yet.
+    public static let windows = MeshFeatures(rawValue: OSDROP_FEATURE_WINDOWS)
     public static let all: MeshFeatures = [.takesControl, .dragSource, .dragTarget, .clipboard, .files]
 }
 
@@ -230,6 +232,10 @@ public enum MeshEvent: Sendable, Equatable {
     case sendArrived(DeviceID, sendID: UInt64, items: [ArrivingItem])
     /// A send from this Mac ended: the member's answer, or `.failed`.
     case sendFinished(DeviceID, sendID: UInt64, SendOutcome)
+    /// A window this computer shares came back: put it on this computer's own screen again.
+    case windowReturned(UInt32, WindowReturnReason)
+    /// Encode the shared window's current picture as a keyframe, also when it did not change.
+    case windowKeyframeNeeded(UInt32)
 }
 
 /// How files sent to one member ended.

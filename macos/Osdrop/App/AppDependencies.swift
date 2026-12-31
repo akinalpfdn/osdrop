@@ -56,7 +56,17 @@ extension GroupServices {
             clipboard: ClipboardServices(
                 makePasteboard: { GeneralPasteboard() }, staging: ClipboardStaging(),
                 converter: BitmapImageConverter()),
-            input: .system(preferences: settings), notifier: UserNotificationNotifier())
+            input: .system(preferences: settings), windows: .system(), notifier: UserNotificationNotifier())
+    }
+}
+
+extension WindowServices {
+    static func system() -> WindowServices {
+        WindowServices(
+            makeFinder: { AccessibilityWindowFinder() }, makeStaging: { VirtualDisplayStaging() },
+            makePermission: { ScreenRecordingPermission() }, isTrusted: { AXIsProcessTrusted() },
+            displays: { CGScreenDescriber.userDisplays().map { CGDisplayBounds($0) } },
+            captures: ScreenCaptureKitCaptureFactory(), encoders: VideoToolboxEncoderFactory())
     }
 }
 

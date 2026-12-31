@@ -237,6 +237,17 @@ struct GroupControllerTests {
         #expect(stopped.isRunning)
     }
 
+    @Test("Only connected members that announce it are offered this Mac's windows")
+    func windowViewersFollowTheirFeatures() async throws {
+        let controller = fixture.start()
+        fixture.mesh.send(
+            .peerConnected(GroupFixture.peer(GroupFixture.pc, name: "PC"), features: [.all, .windows]))
+        fixture.mesh.send(.peerConnected(GroupFixture.peer(GroupFixture.laptop, name: "Laptop"), features: .all))
+        try await waitUntil { controller.windowViewers == [GroupFixture.pc] }
+        fixture.mesh.send(.peerDisconnected(GroupFixture.pc, reason: nil))
+        try await waitUntil { controller.windowViewers.isEmpty }
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 {
             if condition() { return }
@@ -274,7 +285,7 @@ final class GroupFixture {
             makeMesh: { configuration throws(CoreError) in
                 if let error = failure.withLock({ $0 })(configuration) { throw error }
                 return mesh
-            }, deviceName: "Test Mac", clipboard: .fake(), input: .fake(), notifier: FakeNotifier())
+            }, deviceName: "Test Mac", clipboard: .fake(), input: .fake(), windows: .fake(), notifier: FakeNotifier())
         let defaults = UserDefaults(suiteName: "osdrop-tests-\(UUID())") ?? .standard
         let controller = GroupController(
             services: services, screens: screens, settings: AppSettings(defaults: defaults))
@@ -326,6 +337,12 @@ final class FakeMesh: MeshDriving, @unchecked Sendable {
     let events: AsyncStream<MeshEvent>
     let deviceID = GroupFixture.id(0x30)
     let listenPort = FakeMesh.port
+
+    // Windows are not driven here.
+    func shareWindow(_ look: WindowLook, appName: String, with device: DeviceID) async throws(CoreError) -> UInt32 { 1 }
+    func updateWindow(_ id: UInt32, _ look: WindowLook) async throws(CoreError) {}
+    func sendWindowFrame(_ id: UInt32, _ frame: WindowFrame) {}
+    func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) async throws(CoreError) {}
 
     // Input control is not driven here.
     let control = AsyncStream<ControlEvent> { _ in }

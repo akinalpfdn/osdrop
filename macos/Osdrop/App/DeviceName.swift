@@ -10,13 +10,7 @@ enum DeviceName {
     }
 
     static func clean(_ name: String) -> String {
-        var result = ""
-        for character in name
-        where !character.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
-            guard result.utf8.count + String(character).utf8.count <= maximumBytes else { break }
-            result.append(character)
-        }
-        let trimmed = result.trimmingCharacters(in: .whitespaces)
+        let trimmed = WireText.cut(name, toBytes: maximumBytes).trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? "Mac" : trimmed
     }
 }

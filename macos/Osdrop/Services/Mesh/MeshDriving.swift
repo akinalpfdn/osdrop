@@ -46,7 +46,7 @@ protocol TransferDriving: Sendable {
 
 /// The mesh as the app drives it. Core's commands wait for its I/O thread, so the real one runs
 /// them on an actor, off the main thread.
-protocol MeshDriving: ControlDriving, TransferDriving {
+protocol MeshDriving: ControlDriving, TransferDriving, WindowDriving {
     var events: AsyncStream<MeshEvent> { get }
     var deviceID: DeviceID { get }
     var listenPort: UInt16 { get }
@@ -207,6 +207,24 @@ actor CoreMesh: MeshDriving {
             try command()
         } catch {
             Log.input.error("Input command failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    func shareWindow(_ look: WindowLook, appName: String, with device: DeviceID) throws(CoreError) -> UInt32 {
+        try mesh.shareWindow(look, appName: appName, with: device)
+    }
+
+    func updateWindow(_ id: UInt32, _ look: WindowLook) throws(CoreError) { try mesh.updateWindow(id, look) }
+
+    func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) throws(CoreError) {
+        try mesh.closeWindow(id, reason)
+    }
+
+    nonisolated func sendWindowFrame(_ id: UInt32, _ frame: WindowFrame) {
+        do throws(CoreError) {
+            try mesh.sendWindowFrame(id, frame)
+        } catch {
+            Log.windows.error("A frame was not sent: \(String(describing: error), privacy: .public)")
         }
     }
 
