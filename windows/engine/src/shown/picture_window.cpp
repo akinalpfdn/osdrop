@@ -44,13 +44,13 @@ HINSTANCE this_module() {
 }
 
 /// Osdrop's own icon, from the running program; null leaves Windows' default.
-HICON program_icon(bool small) {
+HICON program_icon(bool small_size) {
     std::array<wchar_t, MAX_PATH> path{};
     if (GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())) == 0) {
         return nullptr;
     }
     HICON icon = nullptr;
-    ExtractIconExW(path.data(), 0, small ? nullptr : &icon, small ? &icon : nullptr, 1);
+    ExtractIconExW(path.data(), 0, small_size ? nullptr : &icon, small_size ? &icon : nullptr, 1);
     return icon;
 }
 
