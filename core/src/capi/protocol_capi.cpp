@@ -1,6 +1,7 @@
 #include "protocol/control_messages.hpp"
 #include "protocol/input_messages.hpp"
 #include "protocol/transfer_messages.hpp"
+#include "protocol/video_messages.hpp"
 
 #include <osdrop/osdrop.h>
 
@@ -13,6 +14,7 @@ namespace {
 
 namespace protocol = osdrop::protocol;
 using osdrop::Error;
+using osdrop::Expected;
 
 static_assert(static_cast<int>(Error::InvalidArgument) == OSDROP_ERROR_INVALID_ARGUMENT);
 static_assert(static_cast<int>(Error::BufferTooSmall) == OSDROP_ERROR_BUFFER_TOO_SMALL);
@@ -61,9 +63,9 @@ osdrop_result to_result(Error error) {
 }
 
 bool valid_input(osdrop_wire_kind kind, const std::uint8_t* data, std::size_t length) {
-    const bool known_kind = kind == OSDROP_WIRE_CONTROL_MESSAGE ||
-                            kind == OSDROP_WIRE_INPUT_DATAGRAM ||
-                            kind == OSDROP_WIRE_TRANSFER_MESSAGE;
+    const bool known_kind =
+        kind == OSDROP_WIRE_CONTROL_MESSAGE || kind == OSDROP_WIRE_INPUT_DATAGRAM ||
+        kind == OSDROP_WIRE_TRANSFER_MESSAGE || kind == OSDROP_WIRE_VIDEO_DATAGRAM;
     return known_kind && (data != nullptr || length == 0);
 }
 
@@ -90,6 +92,17 @@ Decoded finish(const DecodeResult& decoded, std::uint8_t type, Encode encode,
         *encoded = std::move(bytes.value());
     }
     return {.type = type};
+}
+
+Expected<std::vector<std::uint8_t>, Error> encode_video(const protocol::VideoDatagram& datagram) {
+    using Result = Expected<std::vector<std::uint8_t>, Error>;
+    std::vector<std::uint8_t> bytes(protocol::kMaxInputPlaintextSize);
+    const auto size = protocol::encode_video(datagram, bytes);
+    if (!size) {
+        return Result::failure(size.error());
+    }
+    bytes.resize(size.value());
+    return bytes;
 }
 
 Decoded decode(osdrop_wire_kind kind, std::span<const std::uint8_t> input,
@@ -119,6 +132,14 @@ Decoded decode(osdrop_wire_kind kind, std::span<const std::uint8_t> input,
         }
         return finish(message, static_cast<std::uint8_t>(protocol::type_of(message.value())),
                       protocol::encode_transfer, encoded);
+    }
+    case OSDROP_WIRE_VIDEO_DATAGRAM: {
+        const auto datagram = protocol::decode_video(input);
+        if (!datagram) {
+            return {.result = to_result(datagram.error())};
+        }
+        return finish(datagram, static_cast<std::uint8_t>(protocol::VideoFragment::kType),
+                      encode_video, encoded);
     }
     case OSDROP_WIRE_KIND_MAX_ENUM:
         break;

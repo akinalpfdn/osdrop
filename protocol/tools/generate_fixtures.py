@@ -12,7 +12,7 @@ import struct
 import sys
 import unicodedata
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "fixtures"
@@ -35,11 +35,13 @@ MAX_TRANSFER = 65536
 MAX_INPUT_PLAINTEXT = 1200 - 16
 COORD_LIMIT = 1 << 28
 MAX_CHUNK = 65504
+MAX_VIDEO_PAYLOAD = 1150
+MAX_FRAGMENTS = 4096
 
 
 class Fixture(NamedTuple):
     name: str
-    kind: str  # control, input or transfer
+    kind: str  # control, input, video or transfer
     outcome: str  # valid or error
     detail: int  # message type when valid, error code otherwise
     description: str
@@ -241,6 +243,21 @@ def clip_format(code: int, byte_count: int, reserved: bytes = bytes(3)) -> bytes
     return u8(code) + reserved + u64(byte_count)
 
 
+def look(width: int = 2940, height: int = 1912, scale: int = 200, title: str | bytes = "main.swift — osdrop",
+         reserved: int = 0) -> bytes:
+    return u16(width) + u16(height) + u16(scale) + u16(reserved) + long_string(title)
+
+
+def window_open(window_id: int = 3, app: str | bytes = "Visual Studio Code", appearance: bytes | None = None) -> bytes:
+    return control(0x60, u32(window_id) + (look() if appearance is None else appearance) + string(app))
+
+
+def video_nack(ranges: list[tuple[int, int]], window_id: int = 3, count: int | None = None,
+               reserved: bytes = bytes(3)) -> bytes:
+    return control(0x65, u32(window_id) + u32(901) + u8(len(ranges) if count is None else count) + reserved
+                   + b"".join(u16(first) + u16(length) for first, length in ranges))
+
+
 def control_fixtures() -> list[Fixture]:
     v, e = "valid", "error"
     edge = COORD_LIMIT
@@ -267,7 +284,7 @@ def control_fixtures() -> list[Fixture]:
         Fixture("control/pairing_accept.bin", "control", v, 0x03, "PairingConfirm accepted", control(0x03, u8(1))),
         Fixture("control/pairing_reject.bin", "control", v, 0x03, "PairingConfirm rejected", control(0x03, u8(2))),
         Fixture("control/capabilities_all.bin", "control", v, 0x04, "every feature, eight transfer streams",
-                capabilities(0x1F, 8)),
+                capabilities(0x3F, 8)),
         Fixture("control/capabilities_none.bin", "control", v, 0x04, "no feature allowed, one stream",
                 capabilities(0, 1)),
         Fixture("control/session_setup.bin", "control", v, 0x05, "SessionSetup", session_setup()),
@@ -358,6 +375,19 @@ def control_fixtures() -> list[Fixture]:
                 control(0x51, u64(0x0102_0304_0506_0708) + u8(1))),
         Fixture("control/send_result_declined.bin", "control", v, 0x51, "SendResult declined",
                 control(0x51, u64(1) + u8(2))),
+        Fixture("control/window_open.bin", "control", v, 0x60, "an editor window at 200%", window_open()),
+        Fixture("control/window_open_largest.bin", "control", v, 0x60, "largest picture, scale and title",
+                window_open(0xFFFF_FFFF, "a" * 64, look(8192, 8192, 500, "t" * 255))),
+        Fixture("control/window_update.bin", "control", v, 0x61, "smallest picture, no title",
+                control(0x61, u32(3) + look(2, 2, 100, ""))),
+        Fixture("control/window_close_app.bin", "control", v, 0x62, "WindowClose: the app closed it",
+                control(0x62, u32(3) + u8(2))),
+        Fixture("control/window_return_busy.bin", "control", v, 0x63, "WindowReturn: busy",
+                control(0x63, u32(3) + u8(4))),
+        Fixture("control/keyframe_request.bin", "control", v, 0x64, "KeyframeRequest", control(0x64, u32(3))),
+        Fixture("control/video_nack.bin", "control", v, 0x65, "two gaps", video_nack([(1, 1), (5, 12)])),
+        Fixture("control/video_nack_largest.bin", "control", v, 0x65, "32 ranges, one covering a whole frame",
+                video_nack([(0, MAX_FRAGMENTS)] + [(4095, 1)] * 31)),
         Fixture("control/clipboard_text_image.bin", "control", v, 0x40, "text, HTML and an image",
                 clipboard([clip_format(1, 1_204), clip_format(3, 5_310), clip_format(4, 2_400_000)])),
         Fixture("control/clipboard_all_formats.bin", "control", v, 0x40, "every format",
@@ -419,8 +449,8 @@ def control_fixtures() -> list[Fixture]:
                 handshake(1, bytes(10), declared_length=32)),
         Fixture("malformed/pairing_decision_3.bin", "control", e, VALUE_OUT_OF_RANGE, "decision 3",
                 control(0x03, u8(3))),
-        Fixture("malformed/capabilities_reserved_feature.bin", "control", e, VALUE_OUT_OF_RANGE, "feature bit 5",
-                capabilities(0x20, 1)),
+        Fixture("malformed/capabilities_reserved_feature.bin", "control", e, VALUE_OUT_OF_RANGE, "feature bit 6",
+                capabilities(0x40, 1)),
         Fixture("malformed/capabilities_streams_0.bin", "control", e, VALUE_OUT_OF_RANGE, "zero transfer streams",
                 capabilities(0x1F, 0)),
         Fixture("malformed/capabilities_streams_9.bin", "control", e, VALUE_OUT_OF_RANGE, "nine transfer streams",
@@ -642,6 +672,50 @@ def control_fixtures() -> list[Fixture]:
         Fixture("malformed/send_result_outcome_4.bin", "control", e, VALUE_OUT_OF_RANGE, "outcome 4",
                 control(0x51, u64(3) + u8(4))),
 
+        # Shared windows.
+        Fixture("malformed/window_open_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "window_id 0", window_open(0)),
+        Fixture("malformed/window_open_width_0.bin", "control", e, VALUE_OUT_OF_RANGE, "width 0",
+                window_open(appearance=look(width=0))),
+        Fixture("malformed/window_open_odd_height.bin", "control", e, VALUE_OUT_OF_RANGE, "height 1911",
+                window_open(appearance=look(height=1911))),
+        Fixture("malformed/window_open_width_8194.bin", "control", e, VALUE_OUT_OF_RANGE, "width 8194",
+                window_open(appearance=look(width=8194))),
+        Fixture("malformed/window_open_scale_99.bin", "control", e, VALUE_OUT_OF_RANGE, "scale 99%",
+                window_open(appearance=look(scale=99))),
+        Fixture("malformed/window_open_scale_501.bin", "control", e, VALUE_OUT_OF_RANGE, "scale 501%",
+                window_open(appearance=look(scale=501))),
+        Fixture("malformed/window_open_reserved.bin", "control", e, VALUE_OUT_OF_RANGE, "reserved is 1",
+                window_open(appearance=look(reserved=1))),
+        Fixture("malformed/window_open_title_256.bin", "control", e, INVALID_STRING, "256-byte title",
+                window_open(appearance=look(title="t" * 256))),
+        Fixture("malformed/window_open_title_newline.bin", "control", e, INVALID_STRING, "newline in the title",
+                window_open(appearance=look(title="a\nb"))),
+        Fixture("malformed/window_open_no_app.bin", "control", e, INVALID_STRING, "empty app name", window_open(app="")),
+        Fixture("malformed/window_open_cut.bin", "control", e, TRUNCATED, "app name cut short", window_open()[:-1]),
+        Fixture("malformed/window_update_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "window_id 0",
+                control(0x61, u32(0) + look())),
+        Fixture("malformed/window_update_trailing.bin", "control", e, TRAILING_BYTES, "one extra byte",
+                control(0x61, u32(3) + look() + b"\x00")),
+        Fixture("malformed/window_close_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "window_id 0",
+                control(0x62, u32(0) + u8(1))),
+        Fixture("malformed/window_close_reason_4.bin", "control", e, VALUE_OUT_OF_RANGE, "reason 4",
+                control(0x62, u32(3) + u8(4))),
+        Fixture("malformed/window_return_reason_5.bin", "control", e, VALUE_OUT_OF_RANGE, "reason 5",
+                control(0x63, u32(3) + u8(5))),
+        Fixture("malformed/keyframe_request_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "window_id 0",
+                control(0x64, u32(0))),
+        Fixture("malformed/video_nack_no_ranges.bin", "control", e, VALUE_OUT_OF_RANGE, "no ranges", video_nack([])),
+        Fixture("malformed/video_nack_33_ranges.bin", "control", e, VALUE_OUT_OF_RANGE, "33 ranges",
+                video_nack([(0, 1)] * 33)),
+        Fixture("malformed/video_nack_empty_range.bin", "control", e, VALUE_OUT_OF_RANGE, "a range of 0 fragments",
+                video_nack([(4, 0)])),
+        Fixture("malformed/video_nack_past_end.bin", "control", e, VALUE_OUT_OF_RANGE, "a range past fragment 4095",
+                video_nack([(4095, 2)])),
+        Fixture("malformed/video_nack_cut.bin", "control", e, TRUNCATED, "fewer ranges than counted",
+                video_nack([(1, 1)], count=2)),
+        Fixture("malformed/video_nack_reserved.bin", "control", e, VALUE_OUT_OF_RANGE, "reserved is 1",
+                video_nack([(1, 1)], reserved=b"\x00\x00\x01")),
+
         # ClipboardAnnounce.
         Fixture("malformed/clipboard_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "clip_id 0",
                 clipboard([clip_format(1, 5)], clip_id=0)),
@@ -704,6 +778,48 @@ def input_fixtures() -> list[Fixture]:
                 pointer_motion(x=COORD_LIMIT + 1)),
         Fixture("malformed/pointer_motion_cut.bin", "input", e, TRUNCATED, "capture time cut short",
                 pointer_motion()[:-1]),
+    ]
+
+
+# --- Video datagrams ---------------------------------------------------------------------------
+
+def video(payload: bytes, index: int = 0, count: int = 1, flags: int = 0, window_id: int = 3, reserved: int = 0,
+          sequence: int = 77, datagram_type: int = 0x10, **prefix: Any) -> bytes:
+    return datagram(datagram_type, sequence, u32(window_id) + u8(flags) + u8(reserved) + u32(901) + u16(index)
+                    + u16(count) + u64(5_000_123_456) + payload, **prefix)
+
+
+def video_fixtures() -> list[Fixture]:
+    v, e = "valid", "error"
+    full = pattern(9, MAX_VIDEO_PAYLOAD)
+    return [
+        Fixture("video/fragment_keyframe.bin", "video", v, 0x10, "first of three, keyframe with codec config",
+                video(full, 0, 3, flags=0b11)),
+        Fixture("video/fragment_last.bin", "video", v, 0x10, "one-byte last fragment of the largest frame",
+                video(b"\x01", MAX_FRAGMENTS - 1, MAX_FRAGMENTS, window_id=0xFFFF_FFFF, sequence=2 ** 64 - 1)),
+
+        Fixture("malformed/video_empty.bin", "video", e, TRUNCATED, "empty input", b""),
+        Fixture("malformed/video_fields_cut.bin", "video", e, TRUNCATED, "capture time cut short", video(b"")[:-1]),
+        Fixture("malformed/video_bad_magic.bin", "video", e, BAD_MAGIC, "magic is OE", video(full, magic=b"OE")),
+        Fixture("malformed/video_version_2.bin", "video", e, UNSUPPORTED_VERSION, "version 2", video(full, version=2)),
+        Fixture("malformed/video_unknown_type.bin", "video", e, UNKNOWN_TYPE, "type 0x11",
+                video(full, datagram_type=0x11)),
+        Fixture("malformed/video_too_large.bin", "video", e, TOO_LARGE, "1185-byte plaintext datagram",
+                video(full + b"\x00")),
+        Fixture("malformed/video_window_0.bin", "video", e, VALUE_OUT_OF_RANGE, "window_id 0", video(full, window_id=0)),
+        Fixture("malformed/video_flag_bit_2.bin", "video", e, VALUE_OUT_OF_RANGE, "unknown flag", video(full, flags=4)),
+        Fixture("malformed/video_config_without_keyframe.bin", "video", e, VALUE_OUT_OF_RANGE,
+                "codec config without keyframe", video(full, flags=2)),
+        Fixture("malformed/video_reserved_set.bin", "video", e, VALUE_OUT_OF_RANGE, "reserved is 1",
+                video(full, reserved=1)),
+        Fixture("malformed/video_count_0.bin", "video", e, VALUE_OUT_OF_RANGE, "fragment_count 0", video(full, 0, 0)),
+        Fixture("malformed/video_count_4097.bin", "video", e, VALUE_OUT_OF_RANGE, "fragment_count 4097",
+                video(full, 0, MAX_FRAGMENTS + 1)),
+        Fixture("malformed/video_index_past_count.bin", "video", e, VALUE_OUT_OF_RANGE, "fragment 3 of 3",
+                video(full, 3, 3)),
+        Fixture("malformed/video_short_middle.bin", "video", e, VALUE_OUT_OF_RANGE, "a fragment before the last not full",
+                video(full[:-1], 0, 2)),
+        Fixture("malformed/video_no_payload.bin", "video", e, VALUE_OUT_OF_RANGE, "no payload", video(b"")),
     ]
 
 
@@ -907,12 +1023,12 @@ def transfer_fixtures() -> list[Fixture]:
 # --- Output ------------------------------------------------------------------------------------
 
 def fixtures() -> list[Fixture]:
-    entries = control_fixtures() + input_fixtures() + transfer_fixtures()
+    entries = control_fixtures() + input_fixtures() + video_fixtures() + transfer_fixtures()
     names = [f.name for f in entries]
     duplicates = {name for name in names if names.count(name) > 1}
     if duplicates:
         raise SystemExit(f"duplicate fixture names: {sorted(duplicates)}")
-    limits = {"control": MAX_CONTROL, "input": MAX_INPUT_PLAINTEXT, "transfer": MAX_TRANSFER}
+    limits = {"control": MAX_CONTROL, "input": MAX_INPUT_PLAINTEXT, "video": MAX_INPUT_PLAINTEXT, "transfer": MAX_TRANSFER}
     for f in entries:
         if f.outcome == "valid" and len(f.data) > limits[f.kind]:
             raise SystemExit(f"{f.name}: a valid fixture is larger than its limit")

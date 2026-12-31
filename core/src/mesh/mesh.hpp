@@ -12,6 +12,7 @@
 #include "protocol/control_messages.hpp"
 #include "protocol/input_messages.hpp"
 #include "protocol/transfer_messages.hpp"
+#include "protocol/video_messages.hpp"
 #include "session/session_config.hpp"
 #include "session/session_engine.hpp"
 #include "util/error.hpp"
@@ -126,6 +127,8 @@ public:
     virtual void on_peer_responsive(const DeviceId& device, bool responsive) = 0;
     virtual void on_message(const DeviceId& device, const protocol::ControlMessage& message) = 0;
     virtual void on_motion(const DeviceId& device, const protocol::PointerMotion& motion) = 0;
+    /// A piece of the picture of a window `device` shares; valid only during the call.
+    virtual void on_video(const DeviceId& device, const protocol::VideoFragment& fragment) = 0;
     /// The peer opened a transfer stream to this computer.
     virtual void on_transfer_opened(const DeviceId& device, std::uint32_t stream_id) = 0;
     virtual void on_transfer_message(const DeviceId& device, std::uint32_t stream_id,
@@ -136,6 +139,14 @@ public:
                                     std::optional<Error> reason) = 0;
     virtual void on_stats(const DeviceId& device, const SessionStats& stats) = 0;
     virtual void on_log(LogLevel level, std::string_view message) = 0;
+};
+
+/// A layer above the mesh with deadlines of its own; the mesh wakes for them as for its own.
+class TimedLayer {
+public:
+    virtual ~TimedLayer() = default;
+    [[nodiscard]] virtual TimePoint next_wakeup() const = 0;
+    virtual void on_timer(TimePoint now) = 0;
 };
 
 class Mesh {
@@ -149,6 +160,10 @@ public:
     Mesh& operator=(Mesh&&) = delete;
 
     [[nodiscard]] const DeviceId& device_id() const { return device_id_; }
+    /// The time of the entry point being run; for observers.
+    [[nodiscard]] TimePoint now() const { return now_; }
+    /// Set once, before the mesh runs; `layer` outlives the mesh.
+    void set_timed_layer(TimedLayer& layer) { timed_layer_ = &layer; }
 
     // --- From the transport ---
     /// A connection was accepted; returns its ID, or nothing when too many are still unidentified
@@ -188,6 +203,9 @@ public:
     send_message(const DeviceId& device, const protocol::ControlMessage& message, TimePoint now);
     [[nodiscard]] Status<Error> send_motion(const DeviceId& device,
                                             const protocol::PointerMotion& motion, TimePoint now);
+    /// Fails with INVALID_STATE unless the peer announced kFeatureWindows.
+    [[nodiscard]] Status<Error> send_video(const DeviceId& device,
+                                           const protocol::VideoFragment& fragment, TimePoint now);
     /// Opens a transfer stream to an established peer; on_transfer_writable follows when it is
     /// connected, on_transfer_closed if it fails.
     [[nodiscard]] Expected<std::uint32_t, Error> open_transfer(const DeviceId& device,
@@ -259,6 +277,7 @@ private:
     std::map<DeviceId, Peer> peers_;
     std::vector<ConnectionId> duplicates_; // control connections to close as duplicates
     std::vector<std::function<void(Mesh&, TimePoint)>> deferred_;
+    TimedLayer* timed_layer_ = nullptr;
     bool settling_ = false;
     bool asleep_ = false; // from close_all(Sleeping) until resume
     TimePoint now_;       // the time of the entry point being run, for session callbacks

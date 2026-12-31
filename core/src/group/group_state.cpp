@@ -15,14 +15,16 @@ namespace {
 //   pairing_count u16, pairing × count: device_id[16] public_key[32] epoch u32 platform u8 name
 //   revocation_count u16, revocation × count: device_id[16] epoch u32
 //   permission_count u16, permission × count: device_id[16] flags u8 (bit 0 control, 1 files,
-//   2 clipboard)
+//   2 clipboard, from version 3: 3 windows; before it, windows count as allowed)
 //   from version 2: block_count u16, block × count: device_id[16] version u32 flags u8 (bit 0
 //   blocked) platform u8 name
 constexpr std::array<std::uint8_t, 4> kMagic{'O', 'D', 'G', 'S'};
 constexpr std::uint8_t kControl = 1U << 0U;
 constexpr std::uint8_t kFiles = 1U << 1U;
 constexpr std::uint8_t kClipboard = 1U << 2U;
-constexpr std::uint8_t kKnownFlags = kControl | kFiles | kClipboard;
+constexpr std::uint8_t kWindows = 1U << 3U;
+constexpr std::uint8_t kFlagsBefore3 = kControl | kFiles | kClipboard;
+constexpr std::uint8_t kKnownFlags = kFlagsBefore3 | kWindows;
 
 using Decoded = Expected<GroupState, Error>;
 
@@ -103,7 +105,8 @@ Section read_blocks(protocol::Reader& reader, GroupState& state) {
     return Section::ok();
 }
 
-Section read_permissions(protocol::Reader& reader, GroupState& state) {
+Section read_permissions(protocol::Reader& reader, GroupState& state, std::uint8_t version) {
+    const std::uint8_t known = version >= 3 ? kKnownFlags : kFlagsBefore3;
     std::uint16_t count = 0;
     if (!reader.u16(count)) {
         return Section::failure(Error::Truncated);
@@ -114,21 +117,23 @@ Section read_permissions(protocol::Reader& reader, GroupState& state) {
         if (!protocol::read_array(reader, device) || !reader.u8(flags)) {
             return Section::failure(Error::Truncated);
         }
-        if ((flags & static_cast<std::uint8_t>(~kKnownFlags)) != 0 ||
+        if ((flags & static_cast<std::uint8_t>(~known)) != 0 ||
             state.permissions.contains(device)) {
             return Section::failure(Error::ValueOutOfRange);
         }
-        state.permissions.emplace(device, Permissions{.control = (flags & kControl) != 0,
-                                                      .files = (flags & kFiles) != 0,
-                                                      .clipboard = (flags & kClipboard) != 0});
+        state.permissions.emplace(device,
+                                  Permissions{.control = (flags & kControl) != 0,
+                                              .files = (flags & kFiles) != 0,
+                                              .clipboard = (flags & kClipboard) != 0,
+                                              .windows = version < 3 || (flags & kWindows) != 0});
     }
     return Section::ok();
 }
 
 std::uint8_t flags_of(const Permissions& permissions) {
-    return static_cast<std::uint8_t>((permissions.control ? kControl : 0U) |
-                                     (permissions.files ? kFiles : 0U) |
-                                     (permissions.clipboard ? kClipboard : 0U));
+    return static_cast<std::uint8_t>(
+        (permissions.control ? kControl : 0U) | (permissions.files ? kFiles : 0U) |
+        (permissions.clipboard ? kClipboard : 0U) | (permissions.windows ? kWindows : 0U));
 }
 
 } // namespace
@@ -143,6 +148,9 @@ std::uint32_t offered_features(const Permissions& permissions) {
     }
     if (!permissions.clipboard) {
         features &= ~protocol::kFeatureClipboard;
+    }
+    if (!permissions.windows) {
+        features &= ~protocol::kFeatureWindows;
     }
     return features;
 }
@@ -180,6 +188,16 @@ std::set<DeviceId> GroupState::controllers() const {
         }
     }
     return members;
+}
+
+std::set<DeviceId> GroupState::window_sources() const {
+    std::set<DeviceId> sources;
+    for (const Member& member : roster.members()) {
+        if (permissions_for(member.device_id).windows) {
+            sources.insert(member.device_id);
+        }
+    }
+    return sources;
 }
 
 std::vector<std::uint8_t> encode_state(const GroupState& state) {
@@ -246,10 +264,13 @@ Expected<GroupState, Error> decode_state(std::span<const std::uint8_t> bytes) {
     if (!protocol::read_array(reader, state.group_id)) {
         return Decoded::failure(Error::Truncated);
     }
-    for (const auto read : {read_pairings, read_revocations, read_permissions}) {
+    for (const auto read : {read_pairings, read_revocations}) {
         if (const auto section = read(reader, state); !section) {
             return Decoded::failure(section.error());
         }
+    }
+    if (const auto section = read_permissions(reader, state, version); !section) {
+        return Decoded::failure(section.error());
     }
     if (version >= 2) {
         if (const auto section = read_blocks(reader, state); !section) {

@@ -908,10 +908,37 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 ---
 
 ## 2026-12-31 — Windows move between computers as a live picture, through a virtual display
-**Chosen:** User decision: a window dragged through the edge opens as a window on the other computer and is used from there, while its app keeps running where it was. This changes the scope, which said that no pixels are sent. The window moves to a virtual display made for it, so it leaves its own computer's screen; that display is captured, encoded and shown in an ordinary window, and the cursor entering that window crosses to the virtual display. Mac to PC comes first and ends with a go/no-go on text sharpness and latency; then dragging, PC to Mac, and every direction. Windows gets Osplay's signed Virtual Display Driver, so Osdrop is no longer driver-free there. The code is copied from Osplay at a recorded commit, as before.
+**Chosen:** User decision: a window dragged through the edge opens as a window on the other computer and is used from there, while its app keeps running where it was. This changes the scope, which said that no pixels are sent. The window moves to a virtual display made for it, so it leaves its own computer's screen; that display is captured, encoded and shown in an ordinary window. Mac to PC comes first and ends with a go/no-go on text sharpness and latency; then dragging, PC to Mac, and every direction. Windows gets Osplay's signed Virtual Display Driver, so Osdrop is no longer driver-free there. The code is copied from Osplay at a recorded commit, as before.
 **Alternatives:** Leaving it to Osplay; capturing the window where it stands on the Mac's screen; building the drag first.
 **Why:** The gesture, the arrangement and the input control are Osdrop's, and Osplay sends no input by design. A window captured in place would stay on the Mac's screen, and clicks sent to it would need it in front there. Menus and dialogs open on the same virtual display, so they are captured too. Text sharpness decides whether the feature is worth using, so it is tested before the drag is built.
 **Trade-offs:** Osdrop needs Screen Recording permission on the Mac and a driver on Windows. The computer that runs the app has one cursor and one keyboard focus, so nobody else can use it meanwhile. The private `CGVirtualDisplay` API can break with a macOS release.
 **Revisit if:** The Phase 24 test finds text too soft or the latency too high, or macOS drops the virtual display API.
+
+---
+
+## 2026-12-31 — Pictures of shared windows: Osplay's media code, on the input socket with keys of their own
+**Chosen:** `core/src/media/{access_unit,packetizer,reassembler,retransmit_cache,rate_limiter}` and their tests are copied from Osplay commit `a0dba1ad486dbf2fa960b6812551500795c9023a` and adapted: streams became windows with a u32 ID, and the reassembler bounds its unfinished frames when a fragment arrives instead of only on its timer. Video datagrams use the session's input socket with their own keys, sequence and replay window. Protocol minor 2 adds them, the messages 0x60–0x65 and Capabilities bit 5, which is never announced to a peer of an older minor.
+**Alternatives:** A second UDP socket per session; video under the input keys and sequence; video over a transfer stream (TCP).
+**Why:** One socket needs no second port, token or firewall state and already follows the peer to a new address. Sharing the input's sequence would let a large frame push pointer motion out of the replay window. TCP would hold every later frame behind one lost segment. Any number of fragments can arrive between two timer ticks, and a faulty member could have made the original hold gigabytes. A peer of minor 1 ends the session on an unknown feature bit.
+**Trade-offs:** Video and input share the socket's buffers, so a burst of video can delay a pointer datagram; large frames need pacing, as in Osplay, when windows are sent.
+**Revisit if:** Pointer latency rises while a window is shared.
+
+---
+
+## 2026-12-31 — A shared window takes input like an ordinary window
+**Chosen:** User decision: the cursor stays on the computer that shows the window. The window receives mouse, scroll and key events as any window does, and they are sent to the computer the app runs on, which injects them at the matching point of the virtual display. A click gives the window the keyboard.
+**Alternatives:** The cursor entering the picture crosses to the virtual display, as it crosses a screen edge.
+**Why:** Windows already knows which window is under the cursor, which has the keyboard and what covers it, so Alt+Tab and overlapping windows work without rules of Osdrop's own.
+**Trade-offs:** With the mouse on the Mac, events travel to the PC and back. The Mac then has to accept injected input while its own is captured, which is not measured yet. The cursor's shape has to be sent to the window.
+**Revisit if:** macOS does not apply injected input during a capture, or the round trip is felt.
+
+---
+
+## 2026-12-31 — Shared windows: loss repair, pacing and limits
+**Chosen:** As Osplay repairs its streams: one request for missing fragments, then a keyframe, and the last fragment repeated while a window is still. Large frames leave at a fixed 100 Mbit/s. A computer shares at most 4 windows and shows at most 8. The windows permission is on by default, like the others, and the stored group state becomes version 3.
+**Alternatives:** Pacing by the encoder's bitrate and the frame interval, as Osplay does; no limits.
+**Why:** Osplay spreads every frame over half a frame interval, which adds up to 8 ms to each; a window is typed into, so its small frames must leave at once, and 100 Mbit/s is far above what a window's encoder produces. The limits bound the memory a faulty member can claim.
+**Trade-offs:** An older Osdrop refuses a version 3 group state instead of reading it, so the group cannot be used after going back to one. On a network slower than 100 Mbit/s keyframes can still be lost and repaired.
+**Revisit if:** Phase 24's Wi-Fi measurements show loss after keyframes.
 
 ---

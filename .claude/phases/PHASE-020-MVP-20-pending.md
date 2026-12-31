@@ -1,5 +1,5 @@
 # Phase 020 (MVP-20) — Packaging, release and documentation
-Status: ACTIVE
+Status: PENDING — paused by user decision 2026-12-31 until the WINDOW phases (026–029) are done
 
 DEVPLAN reference: Phase 19. Depends on: Phase 18
 

@@ -21,6 +21,7 @@ struct Fixture: Sendable, CustomTestStringConvertible {
 
     static let kinds: [String: WireKind] = [
         "control": .controlMessage, "input": .inputDatagram, "transfer": .transferMessage,
+        "video": .videoDatagram,
     ]
 
     /// The manifest's lines; one that cannot be read leaves the list short, which

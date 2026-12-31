@@ -58,6 +58,10 @@ public:
     void on_responsive(bool responsive) override { responsiveness.push_back(responsive); }
     void on_message(const protocol::ControlMessage& /*message*/) override {}
     void on_motion(const protocol::PointerMotion& /*motion*/) override {}
+    void on_video(const protocol::VideoFragment& fragment) override {
+        videos.emplace_back(fragment.frame_id,
+                            std::vector(fragment.payload.begin(), fragment.payload.end()));
+    }
     void on_stats(const session::SessionStats& /*stats*/) override {}
     void on_log(session::LogLevel /*level*/, std::string_view /*message*/) override {}
 
@@ -85,6 +89,7 @@ public:
     std::optional<protocol::Capabilities> peer_capabilities;
     std::optional<Error> close_reason;
     std::vector<std::uint32_t> codes;
+    std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> videos;
     bool established = false;
     std::vector<bool> responsiveness;
     std::deque<std::vector<std::uint8_t>> outbox;
@@ -344,6 +349,73 @@ TEST(SessionEngine, DatagramsFromAnotherSessionAreRejected) {
     ASSERT_EQ(first.dialer.datagrams.size(), 1U);
     second.listener.engine.on_datagram(first.dialer.datagrams.front(), second.now);
     EXPECT_EQ(second.listener.engine.stats().datagrams_rejected, 1U);
+}
+
+protocol::VideoFragment video(const std::vector<std::uint8_t>& payload, std::uint32_t frame_id) {
+    return {.window_id = 1,
+            .flags = protocol::kVideoKeyframe,
+            .frame_id = frame_id,
+            .fragment_index = 0,
+            .fragment_count = 1,
+            .capture_time_us = 1,
+            .payload = payload};
+}
+
+TEST(SessionEngine, VideoArrivesInAnyOrderAndOnlyOnce) {
+    Pair pair;
+    pair.connect();
+    const std::vector<std::uint8_t> payload(protocol::kMaxVideoPayload, 7);
+    for (std::uint32_t frame = 0; frame < 2; ++frame) {
+        ASSERT_TRUE(pair.dialer.engine.send_video(video(payload, frame), pair.now).has_value());
+    }
+    ASSERT_EQ(pair.dialer.datagrams.size(), 2U);
+    EXPECT_EQ(pair.dialer.datagrams[0].size(), protocol::kMaxDatagramSize) << "a full datagram";
+    const auto repeated = pair.dialer.datagrams[0];
+    std::swap(pair.dialer.datagrams[0], pair.dialer.datagrams[1]);
+    pair.dialer.datagrams.push_back(repeated);
+    pair.pump();
+    ASSERT_EQ(pair.listener.videos.size(), 2U);
+    EXPECT_EQ(pair.listener.videos[0].first, 1U);
+    EXPECT_EQ(pair.listener.videos[1].first, 0U);
+    EXPECT_EQ(pair.listener.videos[1].second, payload);
+    EXPECT_EQ(pair.listener.engine.stats().datagrams_rejected, 1U) << "the replay";
+}
+
+TEST(SessionEngine, VideoIsNotSentToAPeerThatDoesNotShowWindows) {
+    Pair pair;
+    pair.listener.features = protocol::kKnownFeatures & ~protocol::kFeatureWindows;
+    pair.connect();
+    const std::vector<std::uint8_t> payload{1};
+    EXPECT_EQ(pair.dialer.engine.send_video(video(payload, 0), pair.now).error(),
+              Error::InvalidState);
+    EXPECT_TRUE(pair.listener.engine.send_video(video(payload, 0), pair.now).has_value());
+}
+
+TEST(SessionEngine, AnInputDatagramRelabelledAsVideoDoesNotOpen) {
+    Pair pair;
+    pair.connect();
+    const protocol::PointerMotion motion{.control_id = 1, .x = 5, .y = 5, .capture_time_us = 1};
+    ASSERT_TRUE(pair.dialer.engine.send_motion(motion, pair.now).has_value());
+    pair.dialer.datagrams.front()[3] = static_cast<std::uint8_t>(protocol::VideoFragment::kType);
+    pair.pump();
+    EXPECT_TRUE(pair.listener.videos.empty());
+    EXPECT_EQ(pair.listener.engine.stats().datagrams_rejected, 1U);
+}
+
+TEST(SessionEngine, AnOlderPeerIsNotToldAboutFeaturesItWouldRefuse) {
+    Pair pair;
+    pair.dialer.engine.on_connected(pair.now);
+    pair.listener.engine.on_connected(pair.now);
+    // The dialler's Hello says minor 1: such a peer refuses a Capabilities with the windows bit.
+    constexpr std::size_t kMinorOffset =
+        session::kFrameHeaderSize + protocol::kHeaderSize + sizeof(protocol::Platform);
+    ASSERT_EQ(pair.dialer.outbox.size(), 1U);
+    pair.dialer.outbox.front().at(kMinorOffset) = 1;
+    pair.pump();
+    ASSERT_TRUE(pair.dialer.peer_capabilities.has_value());
+    EXPECT_EQ(pair.dialer.peer_capabilities->features,
+              protocol::kKnownFeatures & ~protocol::kFeatureWindows);
+    EXPECT_EQ(pair.listener.peer_capabilities->features, protocol::kKnownFeatures);
 }
 
 } // namespace

@@ -435,7 +435,7 @@ TEST(GroupEngine, StoredStatesAreCheckedBeforeStarting) {
     FakeDiscovery discovery;
     RecordingEvents events;
     std::uint64_t random = 5;
-    store.put(StoredItem::GroupState, {'O', 'D', 'G', 'S', 3});
+    store.put(StoredItem::GroupState, {'O', 'D', 'G', 'S', 4});
     const auto newer = GroupEngine::create(
         {.device_name = "PC", .random = osdrop_random_source{.fill = fill, .context = &random}},
         store, discovery, events);

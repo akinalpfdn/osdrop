@@ -1,5 +1,5 @@
 # Phase 019 (MVP-19) — Robustness and diagnostics
-Status: ACTIVE
+Status: PENDING — paused by user decision 2026-12-31 until the WINDOW phases (026–029) are done
 
 DEVPLAN reference: Phase 18. Depends on: Phases 16, 17
 

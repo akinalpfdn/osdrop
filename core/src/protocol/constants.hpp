@@ -9,7 +9,7 @@ namespace osdrop::protocol {
 
 inline constexpr std::array<std::uint8_t, 2> kMagic{'O', 'D'};
 inline constexpr std::uint8_t kVersion = 1;
-inline constexpr std::uint8_t kMinorVersion = 1;
+inline constexpr std::uint8_t kMinorVersion = 2;
 
 inline constexpr std::size_t kHeaderSize = 4; // magic, version, type
 inline constexpr std::size_t kMaxControlMessageSize = 65536;
@@ -31,7 +31,7 @@ inline constexpr std::size_t kDigestSize = 32;
 inline constexpr std::size_t kMaxHandshakePayload = 1024;
 
 inline constexpr std::int32_t kMaxCoord = 1 << 28; // |coord| limit, in 1/16 point
-inline constexpr std::uint32_t kKnownFeatures = 0x1FU;
+inline constexpr std::uint32_t kKnownFeatures = 0x3FU;
 inline constexpr std::uint8_t kMaxTransferStreams = 8;
 inline constexpr std::size_t kMaxMembers = 64;
 inline constexpr std::size_t kMaxRevocations = 255;
@@ -49,5 +49,17 @@ inline constexpr std::size_t kContentChunkFieldsSize = 16; // request_id, offset
 inline constexpr std::size_t kMaxChunkData = 65504;
 static_assert(kHeaderSize + kContentChunkFieldsSize + kMaxChunkData <= kMaxTransferMessageSize,
               "documented in PROTOCOL.md");
+
+inline constexpr std::size_t kVideoFragmentFieldsSize = 22;
+inline constexpr std::size_t kMaxVideoPayload =
+    kMaxInputPlaintextSize - kInputHeaderSize - kVideoFragmentFieldsSize;
+static_assert(kMaxVideoPayload == 1150, "documented in PROTOCOL.md");
+inline constexpr std::uint32_t kMaxFragmentsPerFrame = 4096;
+inline constexpr std::size_t kMaxNackRanges = 32;
+inline constexpr std::uint16_t kMinWindowPixels = 2;
+inline constexpr std::uint16_t kMaxWindowPixels = 8192;
+inline constexpr std::uint16_t kMinScalePercent = 100;
+inline constexpr std::uint16_t kMaxScalePercent = 500;
+inline constexpr std::size_t kMaxTitleBytes = 255;
 
 } // namespace osdrop::protocol

@@ -290,6 +290,7 @@ public:
     void on_peer_responsive(const DeviceId& device, bool responsive) override;
     void on_message(const DeviceId& device, const protocol::ControlMessage& message) override;
     void on_motion(const DeviceId& device, const protocol::PointerMotion& motion) override;
+    void on_video(const DeviceId& device, const protocol::VideoFragment& fragment) override;
     void on_transfer_opened(const DeviceId& device, std::uint32_t stream_id) override;
     void on_transfer_message(const DeviceId& device, std::uint32_t stream_id,
                              const protocol::TransferMessage& message) override;

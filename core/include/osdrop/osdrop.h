@@ -28,7 +28,7 @@ typedef struct osdrop_version {
 
 /* Wire protocol constants (docs/PROTOCOL.md). */
 #define OSDROP_PROTOCOL_VERSION 1
-#define OSDROP_PROTOCOL_MINOR 1
+#define OSDROP_PROTOCOL_MINOR 2
 #define OSDROP_MAX_CONTROL_MESSAGE_SIZE 65536
 #define OSDROP_MAX_TRANSFER_MESSAGE_SIZE 65536
 #define OSDROP_MAX_INPUT_PLAINTEXT_SIZE 1184
@@ -42,6 +42,7 @@ typedef struct osdrop_version {
 #define OSDROP_FEATURE_DRAG_TARGET 0x04u
 #define OSDROP_FEATURE_CLIPBOARD 0x08u
 #define OSDROP_FEATURE_FILES 0x10u
+#define OSDROP_FEATURE_WINDOWS 0x20u /* shows windows of the members; protocol minor 2 */
 
 /*
  * Plain C enums: this header is consumed from C, Swift and C#. Each ends with a *_MAX_ENUM value
@@ -101,6 +102,7 @@ typedef enum osdrop_wire_kind {
     OSDROP_WIRE_CONTROL_MESSAGE = 1,  /* one control message, without the TCP length prefix */
     OSDROP_WIRE_INPUT_DATAGRAM = 2,   /* one plaintext input datagram, without the AEAD tag */
     OSDROP_WIRE_TRANSFER_MESSAGE = 3, /* one transfer message, without the TCP length prefix */
+    OSDROP_WIRE_VIDEO_DATAGRAM = 4,   /* one plaintext video datagram, without the AEAD tag */
     OSDROP_WIRE_KIND_MAX_ENUM = 0x7FFFFFFF
 } osdrop_wire_kind;
 
@@ -234,6 +236,41 @@ typedef struct osdrop_peer {
 } osdrop_peer;
 
 /* What this computer accepts from one member; each field is 0 or 1. New members get all three. */
+/* NOLINTBEGIN(cppcoreguidelines-use-enum-class,performance-enum-size) */
+/* Why the computer a shared window belongs to ended it (PROTOCOL.md "WindowClose"). */
+typedef enum osdrop_window_close_reason {
+    OSDROP_WINDOW_BROUGHT_BACK = 1,
+    OSDROP_WINDOW_APP_CLOSED = 2,
+    OSDROP_WINDOW_CLOSE_FAILED = 3, /* its picture could not be captured or encoded */
+    OSDROP_WINDOW_CLOSE_REASON_MAX_ENUM = 0x7FFFFFFF
+} osdrop_window_close_reason;
+
+/* Why the computer that shows a shared window gave it back (PROTOCOL.md "WindowReturn"). */
+typedef enum osdrop_window_return_reason {
+    OSDROP_WINDOW_CLOSED_BY_USER = 1,
+    OSDROP_WINDOW_NOT_PERMITTED = 2,
+    OSDROP_WINDOW_RETURN_FAILED = 3, /* it cannot show the picture */
+    OSDROP_WINDOW_BUSY = 4,          /* it shows as many windows as it can */
+    OSDROP_WINDOW_RETURN_REASON_MAX_ENUM = 0x7FFFFFFF
+} osdrop_window_return_reason;
+/* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
+
+typedef struct osdrop_window_look {
+    uint16_t pixel_width; /* the encoded picture: even, 2 to 8192 */
+    uint16_t pixel_height;
+    uint16_t scale_percent; /* pixels per point, times 100: 100 to 500 */
+    const char* title;      /* NUL-terminated UTF-8, 0 to 255 bytes */
+} osdrop_window_look;
+
+/* One encoded frame: an H.264 access unit in Annex B form. */
+typedef struct osdrop_video_frame {
+    const uint8_t* data;
+    size_t size;
+    uint64_t capture_time_us; /* the owner's monotonic clock */
+    uint8_t keyframe;         /* 1 for a frame that decodes on its own */
+    uint8_t codec_config;     /* 1 when it carries SPS and PPS; only with keyframe */
+} osdrop_video_frame;
+
 typedef struct osdrop_permissions {
     uint8_t control;   /* may control this computer */
     uint8_t files;     /* may send files to it */
@@ -519,6 +556,30 @@ typedef struct osdrop_mesh_callbacks {
     /* A send from this computer ended: the member's answer, or FAILED. */
     void (*send_finished)(void* context, const uint8_t* device_id, uint64_t send_id,
                           osdrop_send_outcome outcome);
+    /*
+     * Shared windows (PROTOCOL.md "Shared windows"), protocol minor 2. A computer that announces
+     * OSDROP_FEATURE_WINDOWS sets the window_opened, window_updated, window_closed and
+     * window_frame callbacks; one that shares windows sets the first two.
+     *
+     * A window this computer shares came back: bring it to this computer's own screen. `reason`
+     * is an osdrop_window_return_reason, or 0 when the other computer went away.
+     */
+    void (*window_returned)(void* context, uint32_t window_id, uint8_t reason);
+    /* Encode the shared window's current picture as a keyframe, also when it did not change. */
+    void (*window_keyframe_needed)(void* context, uint32_t window_id);
+    /* The member `device_id` shows a window on this computer. `look` and `app_name` (UTF-8) are
+     * valid during the call only. IDs are the member's own: two members may use the same one. */
+    void (*window_opened)(void* context, const uint8_t* device_id, uint32_t window_id,
+                          const osdrop_window_look* look, const char* app_name);
+    void (*window_updated)(void* context, const uint8_t* device_id, uint32_t window_id,
+                           const osdrop_window_look* look);
+    /* `reason` is an osdrop_window_close_reason, or 0 when the member went away or its permission
+     * to show windows was turned off. */
+    void (*window_closed)(void* context, const uint8_t* device_id, uint32_t window_id,
+                          uint8_t reason);
+    /* The window's next frame, in order; its data is valid during the call only. */
+    void (*window_frame)(void* context, const uint8_t* device_id, uint32_t window_id,
+                         const osdrop_video_frame* frame);
 } osdrop_mesh_callbacks;
 
 typedef struct osdrop_mesh_config {
@@ -794,6 +855,30 @@ osdrop_result osdrop_mesh_send(osdrop_mesh* mesh, const uint8_t* device_id,
                                uint64_t* out_send_id);
 osdrop_result osdrop_mesh_answer_send(osdrop_mesh* mesh, const uint8_t* device_id, uint64_t send_id,
                                       osdrop_send_outcome outcome);
+
+/*
+ * Shared windows, on the computer the app runs on. osdrop_mesh_share_window shows a window on the
+ * connected member `device_id`: INVALID_STATE when it is not connected, UNSUPPORTED_VERSION when
+ * its Osdrop is too old, NOT_PERMITTED when it does not take this computer's windows, PEER_BUSY
+ * when this computer shares as many as it can. Titles longer than 255 bytes are INVALID_STRING.
+ * The other three return NOT_FOUND for a window that is not shared (any more), except that
+ * osdrop_mesh_send_window_frame copies the frame, returns at once and drops it then.
+ */
+osdrop_result osdrop_mesh_share_window(osdrop_mesh* mesh, const uint8_t* device_id,
+                                       const osdrop_window_look* look, const char* app_name,
+                                       uint32_t* out_window_id);
+osdrop_result osdrop_mesh_update_window(osdrop_mesh* mesh, uint32_t window_id,
+                                        const osdrop_window_look* look);
+osdrop_result osdrop_mesh_send_window_frame(osdrop_mesh* mesh, uint32_t window_id,
+                                            const osdrop_video_frame* frame);
+osdrop_result osdrop_mesh_close_window(osdrop_mesh* mesh, uint32_t window_id,
+                                       osdrop_window_close_reason reason);
+/* On the computer that shows the window: give it back, or ask for a keyframe after the decoder
+ * failed. NOT_FOUND for a window that is not shown (any more). */
+osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,
+                                        uint32_t window_id, osdrop_window_return_reason reason);
+osdrop_result osdrop_mesh_request_window_keyframe(osdrop_mesh* mesh, const uint8_t* device_id,
+                                                  uint32_t window_id);
 
 /*
  * Pure and thread-safe: the problems of an arrangement, for the editor while the user drags.

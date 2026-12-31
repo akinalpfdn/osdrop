@@ -13,6 +13,7 @@
 #include "layout/layout.hpp"
 #include "mesh/mesh.hpp"
 #include "transfer/service.hpp"
+#include "window/shared_windows.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -48,6 +49,19 @@ public:
     std::vector<std::pair<ConnectionId, Error>> pairing_failures;
     std::vector<std::pair<DeviceId, protocol::ControlMessage>> messages;
     std::vector<std::pair<DeviceId, protocol::PointerMotion>> motions;
+    /// A fragment with its own copy of the payload, which a VideoFragment only refers to.
+    struct Video {
+        DeviceId device{};
+        protocol::VideoFragment header;
+        std::vector<std::uint8_t> payload;
+
+        [[nodiscard]] protocol::VideoFragment fragment() const {
+            protocol::VideoFragment whole = header;
+            whole.payload = payload;
+            return whole;
+        }
+    };
+    std::vector<Video> videos;
     std::vector<std::pair<DeviceId, std::uint32_t>> transfers_opened;
     std::vector<std::pair<std::uint32_t, protocol::TransferMessage>> transfer_messages;
     std::vector<std::uint32_t> writable;
@@ -91,6 +105,11 @@ public:
     void on_motion(const DeviceId& device, const protocol::PointerMotion& motion) override {
         motions.emplace_back(device, motion);
     }
+    void on_video(const DeviceId& device, const protocol::VideoFragment& fragment) override {
+        videos.push_back({.device = device,
+                          .header = fragment,
+                          .payload = {fragment.payload.begin(), fragment.payload.end()}});
+    }
     void on_transfer_opened(const DeviceId& device, std::uint32_t stream_id) override {
         transfers_opened.emplace_back(device, stream_id);
     }
@@ -131,6 +150,7 @@ public:
     transfer::TransferService* transfers = nullptr; ///< as well
     clipboard::Clipboard* clipboard = nullptr;      ///< as well
     control::Control* control = nullptr;            ///< as well
+    window::SharedWindows* windows = nullptr;       ///< as well
 
     void on_state_changed(const group::GroupState& state) override {
         stored = state;
@@ -147,6 +167,9 @@ public:
             control->set_controllers(state.controllers());
             control->set_file_senders(state.file_senders());
         }
+        if (windows != nullptr) {
+            windows->set_window_sources(state.window_sources());
+        }
     }
     void on_pairing_code(ConnectionId connection, std::uint32_t code, const crypto::Key& /*key*/,
                          const protocol::Hello& /*hello*/) override {
@@ -156,6 +179,45 @@ public:
         failures.emplace_back(connection, reason);
     }
     void on_left_group(std::optional<Error> reason) override { left.push_back(reason); }
+};
+
+class RecordingWindowsObserver final : public window::SharedWindowsObserver {
+public:
+    struct Shown {
+        protocol::WindowLook look;
+        std::string app_name;
+        std::map<std::uint32_t, std::vector<std::uint8_t>> frames;
+    };
+    std::map<window::ShownWindowId, Shown> shown;
+    std::vector<std::pair<window::ShownWindowId, std::optional<protocol::WindowCloseReason>>>
+        closed;
+    std::vector<std::pair<std::uint32_t, std::optional<protocol::WindowReturnReason>>> returned;
+    std::vector<std::uint32_t> keyframes_needed;
+
+    void on_window_returned(std::uint32_t window_id,
+                            std::optional<protocol::WindowReturnReason> reason) override {
+        returned.emplace_back(window_id, reason);
+    }
+    void on_keyframe_needed(std::uint32_t window_id) override {
+        keyframes_needed.push_back(window_id);
+    }
+    void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
+                          const std::string& app_name) override {
+        shown[id] = {.look = look, .app_name = app_name, .frames = {}};
+    }
+    void on_window_updated(const window::ShownWindowId& id,
+                           const protocol::WindowLook& look) override {
+        shown.at(id).look = look;
+    }
+    void on_window_closed(const window::ShownWindowId& id,
+                          std::optional<protocol::WindowCloseReason> reason) override {
+        shown.erase(id);
+        closed.emplace_back(id, reason);
+    }
+    void on_window_frame(const window::ShownWindowId& id,
+                         const media::CompletedFrame& frame) override {
+        shown.at(id).frames[frame.frame_id].assign(frame.data.begin(), frame.data.end());
+    }
 };
 
 /// Runs the transfer engine's file work when the network says so.
@@ -321,18 +383,21 @@ public:
     /// With a group state, a Group answers trust, a Layout keeps the arrangement, a
     /// TransferService moves files, a Clipboard shares copies and a Control moves the input,
     /// between the mesh and `observer`: mesh → group → layout → transfers → clipboard → control →
-    /// observer, as in the apps.
+    /// windows → observer, as in the apps.
     SimulatedNode(SimulatedMeshNetwork& network, std::size_t index, mesh::MeshConfig config,
                   std::uint64_t seed, std::optional<group::GroupState> group_state = std::nullopt,
                   layout::LayoutState layout_state = {},
                   const transfer::TransferTunables& transfer_tunables = {},
                   const control::ControlTunables& control_tunables = {}, bool with_control = true)
         : random(seed), identity(key_pair(random)), transport(network, index),
+          windows(group_state ? std::make_unique<window::SharedWindows>(window::WindowTunables{},
+                                                                        windows_observer, observer)
+                              : nullptr),
           control(group_state && with_control
                       ? std::make_unique<control::Control>(crypto::device_id(identity.public_key()),
                                                            config.platform, control_tunables,
                                                            control_observer, layout_observer,
-                                                           transfer_observer, observer)
+                                                           transfer_observer, *windows)
                       : nullptr),
           clipboard(group_state ? std::make_unique<clipboard::Clipboard>(
                                       crypto::device_id(identity.public_key()), clipboard_observer,
@@ -358,6 +423,7 @@ public:
             group_observer.transfers = transfers.get();
             group_observer.clipboard = clipboard.get();
             group_observer.control = control.get();
+            group_observer.windows = windows.get();
             layout->group_changed(group_state->group_id, members_of(*group_state));
             transfers->set_files_permitted(group_state->file_senders());
             clipboard->set_members(group_state->clipboard_members());
@@ -365,6 +431,8 @@ public:
                 control->set_controllers(group_state->controllers());
                 control->set_file_senders(group_state->file_senders());
             }
+            windows->set_window_sources(group_state->window_sources());
+            windows->attach(mesh);
             transfers->attach(mesh);
             clipboard->attach(mesh, *transfers);
             layout->attach(mesh);
@@ -384,7 +452,9 @@ public:
     RecordingTransferObserver transfer_observer;
     RecordingClipboardObserver clipboard_observer;
     RecordingControlObserver control_observer;
+    RecordingWindowsObserver windows_observer;
     SimulatedTransport transport;
+    std::unique_ptr<window::SharedWindows> windows;
     std::unique_ptr<control::Control> control;
     std::unique_ptr<clipboard::Clipboard> clipboard;
     std::unique_ptr<transfer::TransferService> transfers;
@@ -397,7 +467,7 @@ public:
 
 private:
     mesh::MeshObserver& after_clipboard() {
-        return control ? static_cast<mesh::MeshObserver&>(*control) : observer;
+        return control ? static_cast<mesh::MeshObserver&>(*control) : *windows;
     }
     transfer::TransferObserver& transfers_after_clipboard() {
         return control ? static_cast<transfer::TransferObserver&>(*control) : transfer_observer;

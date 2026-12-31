@@ -496,6 +496,12 @@ void Group::on_motion(const DeviceId& device, const protocol::PointerMotion& mot
     }
 }
 
+void Group::on_video(const DeviceId& device, const protocol::VideoFragment& fragment) {
+    if (state_.roster.is_member(device)) {
+        next_.on_video(device, fragment);
+    }
+}
+
 void Group::on_transfer_message(const DeviceId& device, std::uint32_t stream_id,
                                 const protocol::TransferMessage& message) {
     if (!state_.roster.is_member(device)) {

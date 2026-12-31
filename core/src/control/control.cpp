@@ -795,6 +795,10 @@ void Control::on_motion(const DeviceId& device, const protocol::PointerMotion& m
     }
 }
 
+void Control::on_video(const DeviceId& device, const protocol::VideoFragment& fragment) {
+    next_.on_video(device, fragment);
+}
+
 void Control::on_peer_connected(const DeviceId& device, const crypto::Key& peer_key,
                                 const protocol::Hello& hello,
                                 const protocol::Capabilities& capabilities) {

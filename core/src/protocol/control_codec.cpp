@@ -2,6 +2,7 @@
 #include "protocol/control_messages.hpp"
 #include "protocol/wire.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <set>
@@ -245,6 +246,50 @@ Check validate(const ClipboardAnnounce& m) {
         }
     }
     return ok();
+}
+
+Check validate(const WindowLook& m) {
+    const auto is_size = [](std::uint16_t pixels) {
+        return in_range(pixels, kMinWindowPixels, kMaxWindowPixels) && pixels % 2 == 0;
+    };
+    if (!is_size(m.pixel_width) || !is_size(m.pixel_height) ||
+        !in_range(m.scale_percent, kMinScalePercent, kMaxScalePercent)) {
+        return fail(Error::ValueOutOfRange);
+    }
+    return check_title(m.title);
+}
+
+Check validate(const WindowOpen& m) {
+    if (m.window_id == 0) {
+        return fail(Error::ValueOutOfRange);
+    }
+    if (const Check look = validate(m.look); !look) {
+        return look;
+    }
+    return check_string(m.app_name);
+}
+
+Check validate(const WindowUpdate& m) {
+    return m.window_id != 0 ? validate(m.look) : fail(Error::ValueOutOfRange);
+}
+
+Check validate(const WindowClose& m) {
+    return range(m.window_id != 0 && enum_in(m.reason, 1, 3));
+}
+
+Check validate(const WindowReturn& m) {
+    return range(m.window_id != 0 && enum_in(m.reason, 1, 4));
+}
+
+Check validate(const KeyframeRequest& m) {
+    return range(m.window_id != 0);
+}
+
+Check validate(const VideoNack& m) {
+    const bool ranges_ok = std::ranges::all_of(m.ranges, [](const NackRange& r) {
+        return r.count != 0 && std::uint32_t{r.first_fragment} + r.count <= kMaxFragmentsPerFrame;
+    });
+    return range(m.window_id != 0 && in_range(m.ranges.size(), 1, kMaxNackRanges) && ranges_ok);
 }
 
 // --- Decoding ------------------------------------------------------------------------------------
@@ -581,6 +626,65 @@ Decoded read_clipboard_announce(BodyReader& b) {
     return finish(b, std::move(m));
 }
 
+bool read_look(BodyReader& b, WindowLook& look) {
+    Reader& r = b.raw();
+    return r.u16(look.pixel_width) && r.u16(look.pixel_height) && r.u16(look.scale_percent) &&
+           b.reserved(2) && read_long_string(r, look.title);
+}
+
+Decoded read_window_open(BodyReader& b) {
+    WindowOpen m;
+    if (!b.raw().u32(m.window_id) || !read_look(b, m.look) || !read_string(b.raw(), m.app_name)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, std::move(m));
+}
+
+Decoded read_window_update(BodyReader& b) {
+    WindowUpdate m;
+    if (!b.raw().u32(m.window_id) || !read_look(b, m.look)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, std::move(m));
+}
+
+/// WindowClose and WindowReturn.
+template <typename Ending>
+Decoded read_window_ending(BodyReader& b) {
+    Ending m;
+    if (!b.raw().u32(m.window_id) || !b.enumeration(m.reason)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_keyframe_request(BodyReader& b) {
+    KeyframeRequest m;
+    if (!b.raw().u32(m.window_id)) {
+        return decode_failure(Error::Truncated);
+    }
+    return finish(b, m);
+}
+
+Decoded read_video_nack(BodyReader& b) {
+    VideoNack m;
+    Reader& r = b.raw();
+    std::uint8_t count = 0;
+    if (!r.u32(m.window_id) || !r.u32(m.frame_id) || !r.u8(count) || !b.reserved(3)) {
+        return decode_failure(Error::Truncated);
+    }
+    if (!in_range(count, 1, kMaxNackRanges)) {
+        return decode_failure(Error::ValueOutOfRange);
+    }
+    m.ranges.resize(count);
+    for (NackRange& nacked : m.ranges) {
+        if (!r.u16(nacked.first_fragment) || !r.u16(nacked.count)) {
+            return decode_failure(Error::Truncated);
+        }
+    }
+    return finish(b, std::move(m));
+}
+
 Decoded read_body(std::uint8_t type, BodyReader& b) {
     switch (static_cast<ControlType>(type)) {
     case ControlType::Hello:
@@ -639,6 +743,18 @@ Decoded read_body(std::uint8_t type, BodyReader& b) {
         return read_send_offer(b);
     case ControlType::SendResult:
         return read_send_result(b);
+    case ControlType::WindowOpen:
+        return read_window_open(b);
+    case ControlType::WindowUpdate:
+        return read_window_update(b);
+    case ControlType::WindowClose:
+        return read_window_ending<WindowClose>(b);
+    case ControlType::WindowReturn:
+        return read_window_ending<WindowReturn>(b);
+    case ControlType::KeyframeRequest:
+        return read_keyframe_request(b);
+    case ControlType::VideoNack:
+        return read_video_nack(b);
     }
     return decode_failure(Error::UnknownType);
 }
@@ -658,6 +774,14 @@ void write_items(Writer& w, const std::vector<OfferedItem>& items) {
 void write_point(Writer& w, std::int32_t x, std::int32_t y) {
     w.i32(x);
     w.i32(y);
+}
+
+void write_look(Writer& w, const WindowLook& look) {
+    w.u16(look.pixel_width);
+    w.u16(look.pixel_height);
+    w.u16(look.scale_percent);
+    write_reserved(w, 2);
+    write_long_string(w, look.title);
 }
 
 void write_body(Writer& w, const ControlMessage& message) {
@@ -824,6 +948,34 @@ void write_body(Writer& w, const ControlMessage& message) {
                    [&](const SendResult& m) {
                        w.u64(m.send_id);
                        write_enum(w, m.outcome);
+                   },
+                   [&](const WindowOpen& m) {
+                       w.u32(m.window_id);
+                       write_look(w, m.look);
+                       write_string(w, m.app_name);
+                   },
+                   [&](const WindowUpdate& m) {
+                       w.u32(m.window_id);
+                       write_look(w, m.look);
+                   },
+                   [&](const WindowClose& m) {
+                       w.u32(m.window_id);
+                       write_enum(w, m.reason);
+                   },
+                   [&](const WindowReturn& m) {
+                       w.u32(m.window_id);
+                       write_enum(w, m.reason);
+                   },
+                   [&](const KeyframeRequest& m) { w.u32(m.window_id); },
+                   [&](const VideoNack& m) {
+                       w.u32(m.window_id);
+                       w.u32(m.frame_id);
+                       w.u8(static_cast<std::uint8_t>(m.ranges.size()));
+                       write_reserved(w, 3);
+                       for (const NackRange& nacked : m.ranges) {
+                           w.u16(nacked.first_fragment);
+                           w.u16(nacked.count);
+                       }
                    },
                    [&](const ClipboardAnnounce& m) {
                        w.u64(m.clip_id);

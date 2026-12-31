@@ -29,6 +29,7 @@ Parts of [Osplay](https://github.com/akinalpfdn/osplay)'s core (MIT, same author
 the fuzz replay runner; Phase 6 copied the Noise handshake, cipher states, replay window,
 randomness injection, the identity C API and the Noise test vectors, and Phase 7 the control
 framing, the clock offset estimator, traffic marking and the design of the session engine and its
-Asio transport. The Osplay commit
+Asio transport. Phase 24 copied the media code for shared windows: packetizer, retransmit cache,
+reassembler, rate limiter and their tests. The Osplay commit
 each copy comes from is recorded in `DECISIONS.md`. A security fix in either project is checked
 against the other.

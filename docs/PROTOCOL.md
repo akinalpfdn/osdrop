@@ -9,7 +9,8 @@ document, the fixture generator and the codec in the same pull request. From the
 changes are additive and raise the minor version.
 
 Minor versions: 0 is the first release (0.1.x); 1 adds platforms 3, Android, and 4, iOS, and sending files
-(SendOffer, SendResult, object kind 3) (0.2.0).
+(SendOffer, SendResult, object kind 3) (0.2.0); 2 adds shared windows (Capabilities bit 5, messages
+0x60–0x65, video datagrams).
 
 ## Conventions
 
@@ -22,6 +23,8 @@ Minor versions: 0 is the first release (0.1.x); 1 adds platforms 3, Android, and
 - `name` is `u16 length` followed by 1–255 bytes: one file or folder name, valid UTF-8, no control
   characters, no `/`, not `.` or `..`. Senders write names in Unicode Normalization Form C;
   receivers normalize again before using a name, so decoders do not check the form.
+- `title` is `u16 length` followed by 0–255 bytes of text under the rules of `string`. A sender
+  shortens longer titles at a character boundary.
 - `path` is `u16 length` followed by 1–1024 bytes: names (as above) joined with `/`, relative,
   no empty component.
 - `coord` is an `i32` in 1/16 of a unit, from −2^28 to 2^28 (±16,777,216 units), so the sum of
@@ -45,6 +48,7 @@ Control (TCP)      frame = u32 length | payload
                    payload = control message           (before the handshake completes)
                    payload = AEAD(control message)     (after)
 Input (UDP)        datagram = input header (12 bytes, in clear) | AEAD(input body)
+Video (UDP)        the same socket: datagram header (12 bytes, in clear) | AEAD(video body)
 Transfer (TCP)     a separate connection per transfer stream, same framing as control:
                    first frame TransferHello in clear, then AEAD(transfer message)
 ```
@@ -123,13 +127,19 @@ plaintext messages (65552 with the 16-byte AEAD tag). A control message is:
 | 0x40 | ClipboardAnnounce | the sender's clipboard changed |
 | 0x50 | SendOffer | sender → one member: files sent to it (minor 1) |
 | 0x51 | SendResult | that member → sender: how the sent files ended (minor 1) |
+| 0x60 | WindowOpen | owner → viewer: a window of the owner moves to the viewer (minor 2) |
+| 0x61 | WindowUpdate | owner → viewer: the window's size, scale or title changed (minor 2) |
+| 0x62 | WindowClose | owner → viewer: the window is no longer shared (minor 2) |
+| 0x63 | WindowReturn | viewer → owner: the viewer gives the window back (minor 2) |
+| 0x64 | KeyframeRequest | viewer → owner (minor 2) |
+| 0x65 | VideoNack | viewer → owner: fragments that did not arrive (minor 2) |
 
 ### 0x01 Hello
 
 | Field | Type | Values |
 |-------|------|--------|
 | platform | u8 | 1 macOS, 2 Windows, 3 Android, 4 iOS (from minor 1) |
-| protocol_minor | u8 | minor version of the sender (1) |
+| protocol_minor | u8 | minor version of the sender (2) |
 | reserved | u16 | 0 |
 | group_id | bytes[16] | the sender's group, all zeros when in no group |
 | device_name | string | 1–64 bytes |
@@ -156,14 +166,15 @@ otherwise (as in Osplay).
 
 | Field | Type | Values |
 |-------|------|--------|
-| features | u32 | bit 0 takes control (injects input); bit 1 drag source; bit 2 drag target; bit 3 clipboard; bit 4 files. Other bits reserved. |
+| features | u32 | bit 0 takes control (injects input); bit 1 drag source; bit 2 drag target; bit 3 clipboard; bit 4 files; bit 5 shows windows of the peer (minor 2). Other bits reserved. |
 | max_transfer_streams | u8 | 1–8 |
 | reserved | bytes[3] | 0 |
 
 A feature bit says what the sender can do and allows; each computer's local permissions clear
 the bits it refuses for this peer (see "Group membership"). Capabilities is sent once while the
 session is set up and again, in the established session, whenever those permissions change; the
-newest replaces the previous one.
+newest replaces the previous one. A peer whose Hello says a minor version below 2 is never sent
+bit 5: it would refuse the message.
 
 ### 0x05 SessionSetup
 
@@ -572,6 +583,71 @@ files permission is on; otherwise, and when its user declines, it answers with S
 The sender serves the items until the SendResult arrives or the session ends, then withdraws
 them.
 
+### Shared windows (minor 2)
+
+A window of one member (its *owner*) is shown and used on another (the *viewer*) while its app keeps
+running on the owner. The owner numbers its windows; `window_id` is never 0 and is not used again in
+the same session. An owner sends these messages only to a member that announced Capabilities bit 5.
+The picture travels in video datagrams.
+
+`look`, how the window appears:
+
+| Field | Type | Values |
+|-------|------|--------|
+| pixel_width | u16 | 2–8192, even: the size of the encoded picture |
+| pixel_height | u16 | 2–8192, even |
+| scale_percent | u16 | 100–500: pixels per point, times 100 (200 on a Retina display) |
+| reserved | u16 | 0 |
+| title | title | the window's title |
+
+#### 0x60 WindowOpen
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| look | look | |
+| app_name | string | 1–64 bytes |
+
+A viewer that shows the window asks for its first picture with KeyframeRequest; one that does not
+answers with WindowReturn.
+
+#### 0x61 WindowUpdate
+
+`window_id` (u32, not 0) and `look`. The first frame of a new size is a keyframe with its codec
+configuration.
+
+#### 0x62 WindowClose
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| reason | u8 | 1 the owner's user brought it back, 2 the app closed it, 3 its picture could not be captured or encoded |
+
+#### 0x63 WindowReturn
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| reason | u8 | 1 the viewer's user closed it, 2 not permitted, 3 the viewer cannot show it, 4 the viewer shows as many windows as it can |
+
+#### 0x64 KeyframeRequest
+
+`window_id` (u32, not 0). The viewer sends it for the first picture, and when a lost frame or its
+decoder makes the following frames useless.
+
+#### 0x65 VideoNack
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| frame_id | u32 | the incomplete frame |
+| range_count | u8 | 1–32 |
+| reserved | bytes[3] | 0 |
+| ranges | range × range_count | `first_fragment` u16, `count` u16: at least 1 fragment, ending at or before 4096 |
+
+A range may reach past the frame's last fragment, for a frame of which nothing arrived; the owner
+sends the fragments that exist, in new datagrams.
+
 ## Input datagrams (UDP)
 
 A datagram is at most **1200 bytes**. It consists of a header that travels in clear (it is the
@@ -612,6 +688,41 @@ own.
 
 Motion is latest-wins: a receiver drops a datagram whose sequence is lower than the last one it
 applied.
+
+## Video datagrams (UDP)
+
+The pictures of shared windows (minor 2) travel between the same two sockets as input datagrams,
+with the same 12-byte header and the same limit of 1200 bytes, but with keys and a sequence of their
+own ("Encryption"), so the picture never uses up the input's replay window. The type byte tells the
+two families apart before decryption; a datagram labelled with the wrong family does not
+authenticate.
+
+| Type | Name | Direction |
+|-----:|------|-----------|
+| 0x10 | VideoFragment | owner → viewer |
+
+### 0x10 VideoFragment
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| flags | u8 | bit 0 keyframe; bit 1 carries the codec configuration, only with bit 0 |
+| reserved | u8 | 0 |
+| frame_id | u32 | per window, +1 per frame |
+| fragment_index | u16 | below fragment_count |
+| fragment_count | u16 | 1–4096 |
+| capture_time_us | u64 | owner clock when the picture was captured |
+| payload | to the end | 1–1150 bytes; every fragment but the last has 1150 |
+
+A frame is one encoded access unit. The viewer delivers frames in order, each as soon as it is
+complete. It asks once for missing fragments (VideoNack) when half a frame interval passes without
+progress, and gives a frame up after a frame interval plus the round trip; the frames after it are
+then useless until the next keyframe, which it requests at most every 250 ms. The owner answers requests
+less than 100 ms apart with one keyframe. A window that does not change sends no frames, so the owner
+sends the last fragment of its last frame again after 50, 200 and 700 ms: a viewer that lost the
+frame learns of it. Large frames leave at no more than 100 Mbit/s instead of in one burst. When the
+session ends, both sides end its windows without a message. The viewer holds at most 8 unfinished frames beside
+the newest per window.
 
 ## Transfer streams (TCP)
 
@@ -916,15 +1027,16 @@ every session with Bye 5 and forgets the group. Members that were offline learn 
 ### Permissions
 
 Each computer decides for itself, per member, whether the member may control it, send it files
-and share clipboards with it; all three are allowed until the user changes them. A denied
-permission clears the matching Capabilities bits (control: bit 0; files: bits 2 and 4; clipboard:
-bit 3), and the receiving side refuses requests that ignore that:
+and share clipboards with it and show its windows on it; all are allowed until the user changes them. A
+denied permission clears the matching Capabilities bits (control: bit 0; files: bits 2 and 4;
+clipboard: bit 3; windows: bit 5), and the receiving side refuses requests that ignore that:
 
 | Denied | Refused |
 |--------|---------|
 | control | Enter gets Refuse 3 (not permitted); KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll and PointerMotion are dropped |
 | files | An Enter carrying a drag gets Refuse 3; a forwarded DragOffer (probe_id 0) is dropped, also when its source is a member that may not send files |
 | clipboard | ClipboardAnnounce is dropped; a ManifestRequest or ContentRequest for the clipboard gets TransferError NOT_PERMITTED |
+| windows | WindowOpen gets WindowReturn 2 (not permitted), and so does every window of that member already shown |
 
 ## Arrangement
 
@@ -995,6 +1107,7 @@ From the final chaining key `ck`, using Noise's HKDF (HMAC-BLAKE2b, two outputs,
 | control | Noise `Split()` | control channel, as Noise transport messages |
 | input | HKDF(ck, "Osdrop input keys v1") | input datagrams |
 | transfer base | HKDF(ck, "Osdrop transfer keys v1") | per-stream keys below |
+| video | HKDF(ck, "Osdrop video keys v1") | video datagrams |
 
 A transfer stream's key for one direction, where `base` is that direction's transfer base key:
 `BLAKE2b-256(key = base, message = "Osdrop transfer stream v1" || stream_id (u32 LE))`, keyed
@@ -1023,6 +1136,9 @@ datagram = input header (12 bytes, clear)
 
 A sender never repeats a sequence number. A receiver keeps a sliding window of the last 1024
 sequence numbers and drops datagrams older than the window or already seen (`REPLAYED`).
+
+Video datagrams are protected the same way with the video keys, their own sequence and a window of
+their own.
 
 ## Error codes
 
@@ -1071,7 +1187,7 @@ Decoding and encoding report these codes, which are also the values of `osdrop_r
 
 ## Fixtures
 
-`protocol/fixtures/manifest.tsv` lists every fixture: file, kind (`control`, `input` or
+`protocol/fixtures/manifest.tsv` lists every fixture: file, kind (`control`, `input`, `video` or
 `transfer`), expected outcome (`valid` with the message type, or `error` with the error code) and a
 description. `protocol/tools/generate_fixtures.py` writes the binary files; CI fails if they differ
 from what the generator produces. The C++ and Swift test suites both read the manifest and must

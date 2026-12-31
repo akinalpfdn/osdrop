@@ -275,7 +275,8 @@ TEST(GroupState, RoundTripsThroughItsEncoding) {
     state.roster.add(member(1, 1, "Mac"));
     state.roster.add(member(2, 3, "Çalışma PC"));
     state.roster.revoke(member(3).device_id, 2);
-    state.permissions[member(2).device_id] = {.control = false, .files = true, .clipboard = false};
+    state.permissions[member(2).device_id] = {
+        .control = false, .files = true, .clipboard = false, .windows = false};
     state.roster.block(member(3).device_id, protocol::Platform::Windows, "Eski PC");
     state.roster.block(member(4).device_id, protocol::Platform::MacOS, "Laptop");
     state.roster.unblock(member(4).device_id);
@@ -316,19 +317,28 @@ TEST(GroupState, DamagedOrNewerStatesAreRefused) {
     EXPECT_EQ(decode(forged), Error::ValueOutOfRange);
 }
 
-TEST(GroupState, AVersion1StateIsStillRead) {
+TEST(GroupState, OlderStatesAreStillReadAndAllowWindows) {
     osdrop::group::GroupState state;
     state.group_id = protocol::Id{1};
     state.roster.add(member(1));
     state.roster.add(member(2));
     state.permissions[member(2).device_id] = {.control = false, .files = true, .clipboard = true};
     auto bytes = osdrop::group::encode_state(state);
-    ASSERT_EQ(bytes[4], 2U);
+    ASSERT_EQ(bytes[4], 3U);
+    bytes[4] = 2; // a state from before the windows permission: its flags lack bit 3
+    std::uint8_t& flags = bytes[bytes.size() - 3];
+    ASSERT_EQ(flags, 0b1110U);
+    EXPECT_EQ(osdrop::group::decode_state(bytes).error(), osdrop::Error::ValueOutOfRange);
+    flags = 0b0110U;
+    const auto version_2 = osdrop::group::decode_state(bytes);
+    ASSERT_TRUE(version_2.has_value());
+    EXPECT_EQ(version_2.value(), state);
+
     bytes[4] = 1;                   // a state from before blocks:
     bytes.resize(bytes.size() - 2); // no block section
-    const auto decoded = osdrop::group::decode_state(bytes);
-    ASSERT_TRUE(decoded.has_value());
-    EXPECT_EQ(decoded.value(), state);
+    const auto version_1 = osdrop::group::decode_state(bytes);
+    ASSERT_TRUE(version_1.has_value());
+    EXPECT_EQ(version_1.value(), state);
 }
 
 TEST(GroupState, PermissionsDecideTheOfferedFeatures) {
@@ -343,6 +353,8 @@ TEST(GroupState, PermissionsDecideTheOfferedFeatures) {
     EXPECT_EQ(offered_features({.control = true, .files = true, .clipboard = false}) &
                   protocol::kFeatureClipboard,
               0U);
+    EXPECT_EQ(offered_features({.windows = false}),
+              protocol::kKnownFeatures & ~protocol::kFeatureWindows);
 }
 
 } // namespace

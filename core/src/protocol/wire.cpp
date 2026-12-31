@@ -26,6 +26,11 @@ Check check_path(const std::string& text) {
     return is_valid_path(bytes_of(text)) ? ok() : fail(Error::InvalidString);
 }
 
+Check check_title(const std::string& text) {
+    const bool valid = text.size() <= kMaxTitleBytes && is_valid_text(bytes_of(text));
+    return valid ? ok() : fail(Error::InvalidString);
+}
+
 bool read_string(Reader& reader, std::string& out) {
     std::uint8_t length = 0;
     std::span<const std::uint8_t> raw;

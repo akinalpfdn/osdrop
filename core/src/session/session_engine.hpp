@@ -11,6 +11,7 @@
 #include "crypto/noise.hpp"
 #include "protocol/control_messages.hpp"
 #include "protocol/input_messages.hpp"
+#include "protocol/video_messages.hpp"
 #include "protocol/wire.hpp"
 #include "session/clock_offset.hpp"
 #include "session/control_framer.hpp"
@@ -84,6 +85,9 @@ public:
     virtual void on_message(const protocol::ControlMessage& message) = 0;
     /// The newest pointer position; older and repeated datagrams never arrive here.
     virtual void on_motion(const protocol::PointerMotion& motion) = 0;
+    /// A piece of a shared window's picture, in any order; its payload is valid only during the
+    /// call.
+    virtual void on_video(const protocol::VideoFragment& fragment) = 0;
     virtual void on_stats(const SessionStats& stats) = 0;
     virtual void on_log(LogLevel level, std::string_view message) = 0;
 };
@@ -138,6 +142,9 @@ public:
                                              TimePoint now);
     /// One pointer position over the input socket; Established only.
     [[nodiscard]] Status<Error> send_motion(const protocol::PointerMotion& motion, TimePoint now);
+    /// A piece of a shared window's picture over the input socket; Established only, and only to a
+    /// peer that announced kFeatureWindows.
+    [[nodiscard]] Status<Error> send_video(const protocol::VideoFragment& fragment, TimePoint now);
     /// Changes the features announced to the peer; sent at once when established.
     void update_features(std::uint32_t features, TimePoint now);
     /// Sends Bye (when the channel is encrypted) and closes.
@@ -188,6 +195,7 @@ private:
     void send(const protocol::ControlMessage& message, TimePoint now);
     [[nodiscard]] protocol::Capabilities offered_capabilities() const;
     [[nodiscard]] bool seal_and_send(const protocol::InputDatagram& datagram);
+    void handle_video_datagram(std::span<std::uint8_t> datagram, TimePoint now);
     void send_input_hello();
     void fail(Error reason, bool tell_peer, TimePoint now);
     /// Closes without sending anything; the only way out when sending itself failed.
@@ -212,6 +220,8 @@ private:
     std::optional<crypto::SessionKeys> keys_;
     std::unique_ptr<crypto::InputSealer> sealer_;
     std::unique_ptr<crypto::InputOpener> opener_;
+    std::unique_ptr<crypto::InputSealer> video_sealer_;
+    std::unique_ptr<crypto::InputOpener> video_opener_;
     crypto::Key peer_static_{};
     protocol::Hello peer_hello_;
     bool peer_hello_received_ = false;
@@ -229,6 +239,7 @@ private:
     std::optional<protocol::SessionSetup> peer_setup_;
     bool input_bound_ = false; ///< the peer's InputHello arrived
     std::uint64_t next_sequence_ = 0;
+    std::uint64_t next_video_sequence_ = 0;
     std::optional<std::uint64_t> last_motion_sequence_;
     std::array<std::uint8_t, protocol::kMaxDatagramSize> datagram_{};
 

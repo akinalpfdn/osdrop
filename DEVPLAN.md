@@ -678,7 +678,7 @@ Phases 1–4 retire the platform risks first. They build production modules, tes
 - "Send window to" in the Mac menu: the front window moves to a virtual display made for it and returns to its old place and size when it comes back.
 - Protocol: messages that open, resize and close a shared window, and an encrypted video stream with keys of its own. Decoders are fuzzed and fixtures cover them.
 - The PC shows the picture in an ordinary window with the app's name and icon; closing it brings the window back to the Mac.
-- The cursor entering the picture hands the input to the Mac at the matching point of the virtual display, and leaving the picture hands it back to the PC, with the mouse on either computer.
+- The window takes input like any window of the PC: the cursor stays the PC's, a click gives the window the keyboard, and its mouse, scroll and key events go to the Mac, which injects them at the matching point of the virtual display. It works with the mouse on either computer.
 - The virtual display stays out of the arrangement.
 - The window comes back to the Mac's own screen when the PC disconnects, either computer sleeps or Osdrop quits or crashes.
 - A permission per device for sharing windows, enforced by the receiving `core`.

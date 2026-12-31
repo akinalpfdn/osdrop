@@ -65,6 +65,7 @@ add_library(osdrop_core STATIC
     src/protocol/input_codec.cpp
     src/protocol/text.cpp
     src/protocol/transfer_codec.cpp
+    src/protocol/video_codec.cpp
     src/group/group.cpp
     src/group/group_state.cpp
     src/group/roster.cpp
@@ -75,6 +76,9 @@ add_library(osdrop_core STATIC
     src/layout/layout.cpp
     src/layout/layout_state.cpp
     src/layout/screens.cpp
+    src/media/packetizer.cpp
+    src/media/reassembler.cpp
+    src/media/retransmit_cache.cpp
     src/mesh/mesh.cpp
     src/mesh/transfer_channel.cpp
     src/protocol/wire.cpp
@@ -92,7 +96,8 @@ add_library(osdrop_core STATIC
     src/transfer/unicode.cpp
     src/transport/asio_node.cpp
     src/transport/dial.cpp
-    src/transport/traffic_class.cpp)
+    src/transport/traffic_class.cpp
+    src/window/shared_windows.cpp)
 add_library(osdrop::core ALIAS osdrop_core)
 
 target_include_directories(osdrop_core

@@ -232,6 +232,10 @@ void Layout::on_motion(const DeviceId& device, const protocol::PointerMotion& mo
     next_.on_motion(device, motion);
 }
 
+void Layout::on_video(const DeviceId& device, const protocol::VideoFragment& fragment) {
+    next_.on_video(device, fragment);
+}
+
 void Layout::on_transfer_opened(const DeviceId& device, std::uint32_t stream_id) {
     next_.on_transfer_opened(device, stream_id);
 }

@@ -38,7 +38,7 @@ osdrop_txt_record record_of(const osdrop_advertisement& advertisement) {
 TEST(Discovery, TheTxtRecordUsesTheDocumentedValues) {
     const osdrop_txt_record record = record_of(grouped_pc());
     EXPECT_STREQ(record.protocol_version, "1");
-    EXPECT_STREQ(record.protocol_minor, "1");
+    EXPECT_STREQ(record.protocol_minor, "2");
     EXPECT_STREQ(record.device_id, "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
     EXPECT_STREQ(record.name, "Akınalp'ın PC");
     EXPECT_STREQ(record.os, "windows");

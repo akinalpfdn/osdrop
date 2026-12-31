@@ -54,6 +54,14 @@ control/send_offer_two.bin	control	valid	80	a file and a folder sent to one memb
 control/send_offer_apk.bin	control	valid	80	an APK sent to a phone
 control/send_result_received.bin	control	valid	81	SendResult received
 control/send_result_declined.bin	control	valid	81	SendResult declined
+control/window_open.bin	control	valid	96	an editor window at 200%
+control/window_open_largest.bin	control	valid	96	largest picture, scale and title
+control/window_update.bin	control	valid	97	smallest picture, no title
+control/window_close_app.bin	control	valid	98	WindowClose: the app closed it
+control/window_return_busy.bin	control	valid	99	WindowReturn: busy
+control/keyframe_request.bin	control	valid	100	KeyframeRequest
+control/video_nack.bin	control	valid	101	two gaps
+control/video_nack_largest.bin	control	valid	101	32 ranges, one covering a whole frame
 control/clipboard_text_image.bin	control	valid	64	text, HTML and an image
 control/clipboard_all_formats.bin	control	valid	64	every format
 malformed/control_empty.bin	control	error	3	empty input
@@ -83,7 +91,7 @@ malformed/handshake_payload_1025.bin	control	error	8	1025-byte payload
 malformed/handshake_reserved_set.bin	control	error	8	reserved is 1
 malformed/handshake_short_payload.bin	control	error	3	payload shorter than declared
 malformed/pairing_decision_3.bin	control	error	8	decision 3
-malformed/capabilities_reserved_feature.bin	control	error	8	feature bit 5
+malformed/capabilities_reserved_feature.bin	control	error	8	feature bit 6
 malformed/capabilities_streams_0.bin	control	error	8	zero transfer streams
 malformed/capabilities_streams_9.bin	control	error	8	nine transfer streams
 malformed/capabilities_reserved_set.bin	control	error	8	last reserved byte is 1
@@ -193,6 +201,29 @@ malformed/send_offer_reserved.bin	control	error	8	reserved is 1
 malformed/send_offer_item_kind_3.bin	control	error	8	item kind 3
 malformed/send_result_id_0.bin	control	error	8	send_id 0
 malformed/send_result_outcome_4.bin	control	error	8	outcome 4
+malformed/window_open_id_0.bin	control	error	8	window_id 0
+malformed/window_open_width_0.bin	control	error	8	width 0
+malformed/window_open_odd_height.bin	control	error	8	height 1911
+malformed/window_open_width_8194.bin	control	error	8	width 8194
+malformed/window_open_scale_99.bin	control	error	8	scale 99%
+malformed/window_open_scale_501.bin	control	error	8	scale 501%
+malformed/window_open_reserved.bin	control	error	8	reserved is 1
+malformed/window_open_title_256.bin	control	error	9	256-byte title
+malformed/window_open_title_newline.bin	control	error	9	newline in the title
+malformed/window_open_no_app.bin	control	error	9	empty app name
+malformed/window_open_cut.bin	control	error	3	app name cut short
+malformed/window_update_id_0.bin	control	error	8	window_id 0
+malformed/window_update_trailing.bin	control	error	7	one extra byte
+malformed/window_close_id_0.bin	control	error	8	window_id 0
+malformed/window_close_reason_4.bin	control	error	8	reason 4
+malformed/window_return_reason_5.bin	control	error	8	reason 5
+malformed/keyframe_request_id_0.bin	control	error	8	window_id 0
+malformed/video_nack_no_ranges.bin	control	error	8	no ranges
+malformed/video_nack_33_ranges.bin	control	error	8	33 ranges
+malformed/video_nack_empty_range.bin	control	error	8	a range of 0 fragments
+malformed/video_nack_past_end.bin	control	error	8	a range past fragment 4095
+malformed/video_nack_cut.bin	control	error	3	fewer ranges than counted
+malformed/video_nack_reserved.bin	control	error	8	reserved is 1
 malformed/clipboard_id_0.bin	control	error	8	clip_id 0
 malformed/clipboard_no_formats.bin	control	error	8	format_count 0
 malformed/clipboard_6_formats.bin	control	error	8	format_count 6
@@ -214,6 +245,23 @@ malformed/input_hello_zero_token.bin	input	error	8	token all zeros
 malformed/pointer_motion_control_0.bin	input	error	8	control_id 0
 malformed/pointer_motion_x_outside.bin	input	error	8	x one past 2^28
 malformed/pointer_motion_cut.bin	input	error	3	capture time cut short
+video/fragment_keyframe.bin	video	valid	16	first of three, keyframe with codec config
+video/fragment_last.bin	video	valid	16	one-byte last fragment of the largest frame
+malformed/video_empty.bin	video	error	3	empty input
+malformed/video_fields_cut.bin	video	error	3	capture time cut short
+malformed/video_bad_magic.bin	video	error	4	magic is OE
+malformed/video_version_2.bin	video	error	5	version 2
+malformed/video_unknown_type.bin	video	error	6	type 0x11
+malformed/video_too_large.bin	video	error	10	1185-byte plaintext datagram
+malformed/video_window_0.bin	video	error	8	window_id 0
+malformed/video_flag_bit_2.bin	video	error	8	unknown flag
+malformed/video_config_without_keyframe.bin	video	error	8	codec config without keyframe
+malformed/video_reserved_set.bin	video	error	8	reserved is 1
+malformed/video_count_0.bin	video	error	8	fragment_count 0
+malformed/video_count_4097.bin	video	error	8	fragment_count 4097
+malformed/video_index_past_count.bin	video	error	8	fragment 3 of 3
+malformed/video_short_middle.bin	video	error	8	a fragment before the last not full
+malformed/video_no_payload.bin	video	error	8	no payload
 transfer/transfer_hello.bin	transfer	valid	129	TransferHello
 transfer/manifest_request_drag.bin	transfer	valid	130	manifest of dragged item 1
 transfer/manifest_request_last_item.bin	transfer	valid	130	dragged item 1023

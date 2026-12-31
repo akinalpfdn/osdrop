@@ -103,6 +103,8 @@ public:
                    const protocol::PointerMotion& motion) override {
         update([&] { motions.push_back(motion); });
     }
+    void on_video(const mesh::DeviceId& /*device*/,
+                  const protocol::VideoFragment& /*fragment*/) override {}
     void on_transfer_opened(const mesh::DeviceId& /*device*/, std::uint32_t stream_id) override {
         update([&] { opened.push_back(stream_id); });
     }

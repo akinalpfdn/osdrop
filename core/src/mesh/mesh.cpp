@@ -125,6 +125,9 @@ public:
     void on_motion(const protocol::PointerMotion& motion) override {
         mesh_->observer_.on_motion(connection_->peer, motion);
     }
+    void on_video(const protocol::VideoFragment& fragment) override {
+        mesh_->observer_.on_video(connection_->peer, fragment);
+    }
     void on_stats(const SessionStats& stats) override {
         if (connection_->connected_reported) {
             mesh_->observer_.on_stats(connection_->peer, stats);
@@ -619,6 +622,9 @@ void Mesh::on_timer(TimePoint now) {
         }
     }
     dial_due_peers(now);
+    if (timed_layer_ != nullptr) {
+        timed_layer_->on_timer(now);
+    }
     settle(now);
 }
 
@@ -638,6 +644,9 @@ TimePoint Mesh::next_wakeup() const {
         if (wants_session(peer) && !has_session_with(device)) {
             next = std::min(next, dial_due(peer));
         }
+    }
+    if (timed_layer_ != nullptr) {
+        next = std::min(next, timed_layer_->next_wakeup());
     }
     return next;
 }
@@ -777,6 +786,16 @@ Status<Error> Mesh::send_motion(const DeviceId& device, const protocol::PointerM
     now_ = now;
     const Connection* connection = established_with(device);
     auto result = connection != nullptr ? connection->engine->send_motion(motion, now)
+                                        : Status<Error>::failure(Error::InvalidState);
+    settle(now);
+    return result;
+}
+
+Status<Error> Mesh::send_video(const DeviceId& device, const protocol::VideoFragment& fragment,
+                               TimePoint now) {
+    now_ = now;
+    const Connection* connection = established_with(device);
+    auto result = connection != nullptr ? connection->engine->send_video(fragment, now)
                                         : Status<Error>::failure(Error::InvalidState);
     settle(now);
     return result;

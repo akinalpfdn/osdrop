@@ -344,6 +344,8 @@ void SessionEngine::handshake_complete(TimePoint now) {
     const crypto::SessionKeys& session = keys_.emplace(std::move(keys.value()));
     sealer_ = std::make_unique<crypto::InputSealer>(session.input_send);
     opener_ = std::make_unique<crypto::InputOpener>(session.input_receive);
+    video_sealer_ = std::make_unique<crypto::InputSealer>(session.video_send);
+    video_opener_ = std::make_unique<crypto::InputOpener>(session.video_receive);
     peer_static_ = session.remote_static;
     keyed_at_ = now;
     last_received_ = now;
@@ -503,7 +505,7 @@ Status<Error> SessionEngine::send_message(const ControlMessage& message, TimePoi
 
 protocol::Capabilities SessionEngine::offered_capabilities() const {
     protocol::Capabilities offered = config_.capabilities;
-    offered.features &= features_;
+    offered.features &= features_ & protocol::features_known_to(peer_hello_.protocol_minor);
     return offered;
 }
 
@@ -566,9 +568,48 @@ Status<Error> SessionEngine::send_motion(const protocol::PointerMotion& motion, 
     return Status<Error>::ok();
 }
 
+Status<Error> SessionEngine::send_video(const protocol::VideoFragment& fragment,
+                                        TimePoint /*now*/) {
+    if (state_ != SessionState::Established || closing_ || !peer_capabilities_ ||
+        (peer_capabilities_->features & protocol::kFeatureWindows) == 0) {
+        return Status<Error>::failure(Error::InvalidState);
+    }
+    const auto size =
+        protocol::encode_video({.sequence = next_video_sequence_, .fragment = fragment}, datagram_);
+    if (!size) {
+        return Status<Error>::failure(size.error());
+    }
+    const auto sealed = video_sealer_->seal(datagram_, size.value());
+    if (!sealed) {
+        return Status<Error>::failure(sealed.error());
+    }
+    ++next_video_sequence_;
+    transport_.send_datagram(std::span(datagram_).first(sealed.value()));
+    return Status<Error>::ok();
+}
+
+void SessionEngine::handle_video_datagram(std::span<std::uint8_t> datagram, TimePoint now) {
+    const auto plaintext = video_opener_->open(datagram);
+    const auto decoded = plaintext
+                             ? protocol::decode_video(plaintext.value())
+                             : Expected<protocol::VideoDatagram, Error>::failure(plaintext.error());
+    if (!decoded || state_ != SessionState::Established) {
+        ++datagrams_rejected_;
+        return;
+    }
+    last_datagram_ = now;
+    set_responsive(true);
+    observer_.on_video(decoded.value().fragment);
+}
+
 void SessionEngine::on_datagram(std::span<std::uint8_t> datagram, TimePoint now) {
     if (state_ == SessionState::Closed || !opener_) {
         ++datagrams_rejected_;
+        return;
+    }
+    // The type is not authentic yet; a wrong one only picks a key that does not open the datagram.
+    if (protocol::is_video_datagram(datagram)) {
+        handle_video_datagram(datagram, now);
         return;
     }
     const auto plaintext = opener_->open(datagram);

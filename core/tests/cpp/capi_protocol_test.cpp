@@ -13,6 +13,9 @@ osdrop_wire_kind kind_of(const osdrop::test::Fixture& fixture) {
     if (fixture.kind == "control") {
         return OSDROP_WIRE_CONTROL_MESSAGE;
     }
+    if (fixture.kind == "video") {
+        return OSDROP_WIRE_VIDEO_DATAGRAM;
+    }
     return fixture.kind == "input" ? OSDROP_WIRE_INPUT_DATAGRAM : OSDROP_WIRE_TRANSFER_MESSAGE;
 }
 
@@ -50,7 +53,7 @@ TEST(CapiProtocol, RejectsInvalidArguments) {
     EXPECT_EQ(osdrop_protocol_validate(OSDROP_WIRE_CONTROL_MESSAGE, heartbeat.data(),
                                        heartbeat.size(), nullptr),
               OSDROP_ERROR_INVALID_ARGUMENT);
-    for (const int kind : {0, 4}) {
+    for (const int kind : {0, 5}) {
         EXPECT_EQ(osdrop_protocol_validate(static_cast<osdrop_wire_kind>(kind), heartbeat.data(),
                                            heartbeat.size(), &type),
                   OSDROP_ERROR_INVALID_ARGUMENT);

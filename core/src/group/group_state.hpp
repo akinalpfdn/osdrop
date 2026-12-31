@@ -23,6 +23,7 @@ struct Permissions {
     bool control = true;   ///< may control this computer
     bool files = true;     ///< may send files to it
     bool clipboard = true; ///< may share clipboards with it, both ways
+    bool windows = true;   ///< may show its windows on it
     bool operator==(const Permissions&) const = default;
 };
 
@@ -42,11 +43,13 @@ struct GroupState {
     [[nodiscard]] std::set<DeviceId> clipboard_members() const;
     /// The members that may control this computer.
     [[nodiscard]] std::set<DeviceId> controllers() const;
+    /// The members whose windows this computer shows.
+    [[nodiscard]] std::set<DeviceId> window_sources() const;
     bool operator==(const GroupState&) const = default;
 };
 
-/// Version 2 adds blocks; version 1 states are still read.
-inline constexpr std::uint8_t kGroupStateVersion = 2;
+/// Version 2 adds blocks, version 3 the windows permission; older states are still read.
+inline constexpr std::uint8_t kGroupStateVersion = 3;
 
 [[nodiscard]] std::vector<std::uint8_t> encode_state(const GroupState& state);
 /// UnsupportedVersion for a state written by a newer Osdrop: the platform must keep it rather

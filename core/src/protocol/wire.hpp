@@ -50,6 +50,8 @@ using Check = Status<Error>;
 [[nodiscard]] Check check_type_id(const std::string& text);
 [[nodiscard]] Check check_name(const std::string& text);
 [[nodiscard]] Check check_path(const std::string& text);
+/// `title`: 0–255 bytes of valid text.
+[[nodiscard]] Check check_title(const std::string& text);
 
 // Readers return false when the input ends; the content is checked by validation afterwards.
 [[nodiscard]] bool read_string(Reader& reader, std::string& out);      // u8 length

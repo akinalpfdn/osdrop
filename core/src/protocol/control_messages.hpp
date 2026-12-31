@@ -45,6 +45,12 @@ enum class ControlType : std::uint8_t {
     ClipboardAnnounce = 0x40,
     SendOffer = 0x50,
     SendResult = 0x51,
+    WindowOpen = 0x60,
+    WindowUpdate = 0x61,
+    WindowClose = 0x62,
+    WindowReturn = 0x63,
+    KeyframeRequest = 0x64,
+    VideoNack = 0x65,
 };
 
 enum class Platform : std::uint8_t { MacOS = 1, Windows = 2, Android = 3, IOS = 4 };
@@ -89,6 +95,19 @@ enum class MomentumPhase : std::uint8_t { None = 0, Began = 1, Changed = 2, Ende
 enum class ItemKind : std::uint8_t { File = 1, Folder = 2 };
 enum class DragOutcome : std::uint8_t { Dropped = 1, Cancelled = 2, Failed = 3 };
 enum class SendOutcome : std::uint8_t { Received = 1, Declined = 2, Failed = 3 };
+/// Why the computer a shared window belongs to ended it.
+enum class WindowCloseReason : std::uint8_t {
+    BroughtBack = 1, ///< its user took it back
+    AppClosed = 2,   ///< the app closed the window or quit
+    Failed = 3,      ///< its picture could not be captured or encoded
+};
+/// Why the computer that shows a shared window gives it back.
+enum class WindowReturnReason : std::uint8_t {
+    ClosedByUser = 1,
+    NotPermitted = 2,
+    Failed = 3, ///< it cannot show the picture
+    Busy = 4,   ///< it shows as many windows as it can
+};
 enum class ClipboardFormat : std::uint8_t {
     PlainText = 1,
     RichText = 2,
@@ -108,6 +127,13 @@ inline constexpr std::uint32_t kFeatureDragSource = 1U << 1U;
 inline constexpr std::uint32_t kFeatureDragTarget = 1U << 2U;
 inline constexpr std::uint32_t kFeatureClipboard = 1U << 3U;
 inline constexpr std::uint32_t kFeatureFiles = 1U << 4U;
+/// Shows windows of the peer. From protocol minor 2: an older peer refuses a Capabilities with it.
+inline constexpr std::uint32_t kFeatureWindows = 1U << 5U;
+
+/// The features a peer speaking protocol minor `minor` may be told about.
+constexpr std::uint32_t features_known_to(std::uint8_t minor) {
+    return minor >= 2 ? kKnownFeatures : kKnownFeatures & ~kFeatureWindows;
+}
 
 struct Hello {
     static constexpr ControlType kType = ControlType::Hello;
@@ -383,6 +409,67 @@ struct SendResult {
     bool operator==(const SendResult&) const = default;
 };
 
+/// How a shared window looks (protocol minor 2). The size is the encoded picture's, so even.
+struct WindowLook {
+    std::uint16_t pixel_width = 0;
+    std::uint16_t pixel_height = 0;
+    std::uint16_t scale_percent = 100; ///< pixels per point, times 100
+    std::string title;                 ///< may be empty
+    bool operator==(const WindowLook&) const = default;
+};
+
+/// A window of the sender moves to the receiver. The sender numbers its windows.
+struct WindowOpen {
+    static constexpr ControlType kType = ControlType::WindowOpen;
+    std::uint32_t window_id = 0;
+    WindowLook look;
+    std::string app_name;
+    bool operator==(const WindowOpen&) const = default;
+};
+
+/// The window's size, scale or title changed; frames of the new size begin with a keyframe.
+struct WindowUpdate {
+    static constexpr ControlType kType = ControlType::WindowUpdate;
+    std::uint32_t window_id = 0;
+    WindowLook look;
+    bool operator==(const WindowUpdate&) const = default;
+};
+
+struct WindowClose {
+    static constexpr ControlType kType = ControlType::WindowClose;
+    std::uint32_t window_id = 0;
+    WindowCloseReason reason = WindowCloseReason::BroughtBack;
+    bool operator==(const WindowClose&) const = default;
+};
+
+struct WindowReturn {
+    static constexpr ControlType kType = ControlType::WindowReturn;
+    std::uint32_t window_id = 0;
+    WindowReturnReason reason = WindowReturnReason::ClosedByUser;
+    bool operator==(const WindowReturn&) const = default;
+};
+
+struct KeyframeRequest {
+    static constexpr ControlType kType = ControlType::KeyframeRequest;
+    std::uint32_t window_id = 0;
+    bool operator==(const KeyframeRequest&) const = default;
+};
+
+struct NackRange {
+    std::uint16_t first_fragment = 0;
+    std::uint16_t count = 0;
+    bool operator==(const NackRange&) const = default;
+};
+
+/// Fragments of a frame that did not arrive, to be sent again.
+struct VideoNack {
+    static constexpr ControlType kType = ControlType::VideoNack;
+    std::uint32_t window_id = 0;
+    std::uint32_t frame_id = 0;
+    std::vector<NackRange> ranges;
+    bool operator==(const VideoNack&) const = default;
+};
+
 struct AnnouncedFormat {
     ClipboardFormat format = ClipboardFormat::PlainText;
     std::uint64_t byte_count = 0;
@@ -401,7 +488,8 @@ using ControlMessage =
                  Heartbeat, PeerError, Bye, RosterState, ScreenReport, LayoutState, Enter, Leave,
                  Refuse, KeyEvent, ButtonEvent, ScrollEvent, ReleaseAll, CursorReport,
                  LocalTakeover, DragProbe, DragOffer, DragResult, ClipboardAnnounce, SendOffer,
-                 SendResult>;
+                 SendResult, WindowOpen, WindowUpdate, WindowClose, WindowReturn, KeyframeRequest,
+                 VideoNack>;
 
 [[nodiscard]] ControlType type_of(const ControlMessage& message);
 

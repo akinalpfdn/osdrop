@@ -8,12 +8,15 @@ public enum WireKind: Sendable {
     case inputDatagram
     /// One transfer message, without the TCP length prefix.
     case transferMessage
+    /// One plaintext video datagram of a shared window, without the AEAD tag.
+    case videoDatagram
 
     var raw: osdrop_wire_kind {
         switch self {
         case .controlMessage: OSDROP_WIRE_CONTROL_MESSAGE
         case .inputDatagram: OSDROP_WIRE_INPUT_DATAGRAM
         case .transferMessage: OSDROP_WIRE_TRANSFER_MESSAGE
+        case .videoDatagram: OSDROP_WIRE_VIDEO_DATAGRAM
         }
     }
 }

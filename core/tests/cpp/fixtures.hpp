@@ -15,7 +15,7 @@ namespace osdrop::test {
 
 struct Fixture {
     std::string file;
-    std::string kind;   // "control", "input" or "transfer"
+    std::string kind;   // "control", "input", "video" or "transfer"
     bool valid = false; // outcome
     int detail = 0;     // message type when valid, error code otherwise
     std::string description;

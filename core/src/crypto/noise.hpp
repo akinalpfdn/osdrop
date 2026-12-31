@@ -90,6 +90,8 @@ struct SessionKeys {
     Key input_receive{};
     Key transfer_send{}; // transfer base keys; see transfer_stream_key()
     Key transfer_receive{};
+    Key video_send{}; // video datagrams of shared windows
+    Key video_receive{};
     Hash handshake_hash{};
     Key remote_static{};
 };

@@ -55,14 +55,16 @@ it with a simulated clock and network; one Asio layer drives it in the apps.
 | Layer | Directory | Role |
 |-------|-----------|------|
 | Protocol | `protocol/` | Strict decoders and canonical encoders for every message ([`PROTOCOL.md`](PROTOCOL.md)) |
-| Crypto | `crypto/` | Noise XX, cipher states, session and stream keys, input datagram sealing, pairing code |
+| Crypto | `crypto/` | Noise XX, cipher states, session and stream keys, sealing of input and video datagrams, pairing code |
+| Media | `media/` | Pictures of shared windows: packetizer, retransmit cache, reassembler (below) |
 | Session | `session/` | `SessionEngine`: one control connection from Hello to Bye — handshake, pairing confirmation, capabilities, ports, heartbeats, peer loss, clock offset, latest-wins input |
 | Mesh | `mesh/` | `Mesh`: every connection of one computer — who dials, duplicate resolution, reconnects with backoff, transfer streams with their tokens and keys |
 | Group | `group/` | `Group`: the mesh's observer — trust from the roster, pairing into a group, roster gossip, revocation, leaving, per-member permissions; passes members' events on to the layers above |
 | Layout | `layout/` | `Layout`: next in the chain — screen reports and the layout document between members; the arrangement checks; the crossing engine (below) |
 | Transfer | `transfer/` | `TransferService`: after the layout — files and folder trees between members on transfer streams (below) |
 | Clipboard | `clipboard/` | `Clipboard`: after the transfers — announcements of copies and the newest copy (below) |
-| Control | `control/` | `Control`: last before the platform — the cursor and keyboard across computers, as controller and endpoint (below) |
+| Control | `control/` | `Control`: after the clipboard — the cursor and keyboard across computers, as controller and endpoint (below) |
+| Windows | `window/` | `SharedWindows`: after the control, last before the platform — windows shown on another member (below) |
 | Transport | `transport/` | `AsioNode`: runs a `Mesh` over one TCP listener, one UDP input socket per session and a timer |
 
 - **Threads.** `AsioNode` owns one I/O thread for every socket and timer. Mesh callbacks run on it.
@@ -83,10 +85,10 @@ it with a simulated clock and network; one Asio layer drives it in the apps.
   connection, which has its own TCP connection.
 - **Group state.** `Group` hands its state (group ID, roster, permissions) to the platform after
   every change as bytes the platform stores in its secure store and passes back at start. The
-  format: magic `ODGS`, a version byte (2), the group ID, the pairings (device ID, key, epoch,
+  format: magic `ODGS`, a version byte (3), the group ID, the pairings (device ID, key, epoch,
   platform, name), the revocations (device ID, epoch), the permissions that differ from the
-  default and, from version 2, the blocks (device ID, version, flags, platform, name); counts are
-  u16 and integers little-endian, as on the wire. Version 1 states are still read; a newer
+  default (from version 3 with the windows permission) and, from version 2, the blocks (device ID, version, flags, platform, name); counts are
+  u16 and integers little-endian, as on the wire. Older states are still read; a newer
   version is refused, so it is never overwritten.
 - **Layout state.** `Layout` hands the platform its state after every change: magic `ODLY`, a
   version byte (1), the group ID, the layout document as an encoded LayoutState message and each
@@ -219,6 +221,27 @@ what was dropped on a phone's corner.
   are listed with the drags' transfers. Files a phone sends are fetched into Downloads at once
   (`SendInbox` on the Mac, `SentFiles` in `windows/shared`), listed as received transfers, and
   answered when the last item ends. Phase 21 replaces both with the phone's corner box.
+
+## Shared windows
+
+Phase 24, in progress: `core` is built; the platforms do not capture or show windows yet, and none
+announces the feature.
+
+- **Layer** (`core/src/window`). `SharedWindows` is both parts of every computer: the owner, where
+  the app runs, and the viewer, which shows the window. It numbers windows, keeps their look, carries
+  their frames and ends them: a window whose member disconnects, loses the permission or refuses it
+  comes back to its owner through one callback. At most 4 windows are shared and 8 shown.
+- **Pictures** (`core/src/media`). The owner's platform hands over encoded frames; they are split
+  into video datagrams, paced, and kept for retransmission. The viewer puts them together and hands
+  them on in order. The session carries the datagrams through the input socket under keys and a
+  sequence of their own.
+- **Time.** The layer has deadlines (pacing, repairs, repeats of a last frame), so the mesh wakes for
+  a `TimedLayer` besides its own. A window that does not change costs no wakeups.
+- **Sending** happens only in work deferred to the mesh: a send settles the mesh, which may end
+  sessions, and their windows with them, in the middle of a loop over windows.
+- **C API.** `osdrop_mesh_share_window` and the calls after it; frames are copied and sent
+  asynchronously, so an encoder's thread never waits for the network. The windows permission is kept
+  in the group state, but `osdrop_permissions` gets its field with the switches in both apps.
 
 ## Android app
 

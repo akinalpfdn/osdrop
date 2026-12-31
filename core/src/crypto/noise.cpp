@@ -14,6 +14,7 @@ constexpr std::string_view kProtocolName = "Noise_XX_25519_ChaChaPoly_BLAKE2b";
 constexpr std::string_view kPrologue = "Osdrop control v1";
 constexpr std::string_view kInputKeysLabel = "Osdrop input keys v1";
 constexpr std::string_view kTransferKeysLabel = "Osdrop transfer keys v1";
+constexpr std::string_view kVideoKeysLabel = "Osdrop video keys v1";
 constexpr std::string_view kTransferStreamLabel = "Osdrop transfer stream v1";
 constexpr std::string_view kPairingCodeLabel = "Osdrop pairing code v1";
 constexpr std::uint32_t kPairingCodeModulus = 1'000'000;
@@ -339,6 +340,8 @@ SessionKeys::~SessionKeys() {
     wipe(input_receive);
     wipe(transfer_send);
     wipe(transfer_receive);
+    wipe(video_send);
+    wipe(video_receive);
 }
 
 SessionKeys derive_session_keys(const Hash& chaining_key, const Hash& handshake_hash,
@@ -346,6 +349,7 @@ SessionKeys derive_session_keys(const Hash& chaining_key, const Hash& handshake_
     HkdfOutputs control = hkdf(chaining_key, {});
     HkdfOutputs input = hkdf(chaining_key, bytes_of(kInputKeysLabel));
     HkdfOutputs transfer = hkdf(chaining_key, bytes_of(kTransferKeysLabel));
+    HkdfOutputs video = hkdf(chaining_key, bytes_of(kVideoKeysLabel));
     // First outputs protect initiator -> responder, second outputs responder -> initiator.
     const bool initiator = role == HandshakeRole::Initiator;
     const auto send = [initiator](const HkdfOutputs& out) {
@@ -362,10 +366,12 @@ SessionKeys derive_session_keys(const Hash& chaining_key, const Hash& handshake_
     keys.input_receive = receive(input);
     keys.transfer_send = send(transfer);
     keys.transfer_receive = receive(transfer);
+    keys.video_send = send(video);
+    keys.video_receive = receive(video);
     keys.handshake_hash = handshake_hash;
     keys.remote_static = remote_static;
 
-    for (HkdfOutputs* out : {&control, &input, &transfer}) {
+    for (HkdfOutputs* out : {&control, &input, &transfer, &video}) {
         wipe(out->first);
         wipe(out->second);
     }

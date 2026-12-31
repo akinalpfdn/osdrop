@@ -10,9 +10,9 @@ A window of a Mac app, sent from the menu, opens as a window on the PC and is us
 - [ ] Osplay's virtual display, screen capture, H.264 encoder, packetizer, reassembler and Windows decoder copied at one recorded commit, adapted and owned by Osdrop; provenance in `docs/THIRD_PARTY.md`.
 - [ ] The Mac's Screen Recording permission: asked for the first time a window is sent, never at the first start.
 - [ ] "Send window to" in the Mac menu: the front window moves to a virtual display made for it and returns to its old place and size when it comes back.
-- [ ] Protocol: messages that open, resize and close a shared window, and an encrypted video stream with keys of its own. Decoders are fuzzed and fixtures cover them.
+- [x] Protocol: messages that open, resize and close a shared window, and an encrypted video stream with keys of its own. Decoders are fuzzed and fixtures cover them.
 - [ ] The PC shows the picture in an ordinary window with the app's name and icon; closing it brings the window back to the Mac.
-- [ ] The cursor entering the picture hands the input to the Mac at the matching point of the virtual display, and leaving the picture hands it back to the PC, with the mouse on either computer.
+- [ ] The window takes input like any window of the PC: the cursor stays the PC's, a click gives the window the keyboard, and its mouse, scroll and key events go to the Mac, which injects them at the matching point of the virtual display. It works with the mouse on either computer.
 - [ ] The virtual display stays out of the arrangement.
 - [ ] The window comes back to the Mac's own screen when the PC disconnects, either computer sleeps or Osdrop quits or crashes.
 - [ ] A permission per device for sharing windows, enforced by the receiving `core`.
@@ -25,3 +25,15 @@ A window of a Mac app, sent from the menu, opens as a window on the PC and is us
 
 ## Decisions Made This Phase
 (append as you go; full entries go to DECISIONS.md)
+- 2026-12-31: the wire and the media code are done in `core` (protocol minor 2; DECISIONS.md, "Pictures of
+  shared windows"): packetizer, retransmit cache and reassembler from Osplay, video datagrams with keys of
+  their own, messages 0x60-0x65. Still to copy: virtual display, capture, encoder, decoder and the pacing of
+  large frames. No platform announces Capabilities bit 5 yet, so nothing changes for users.
+- 2026-12-31, user decision: a shared window takes input like an ordinary window (DECISIONS.md).
+- To measure on the Mac, with the user's go: whether macOS applies injected input to the virtual display
+  while this Mac's own input is captured and its cursor frozen.
+- 2026-12-31: `core/src/window` shares windows (open, update, frames, loss repair, pacing, every way back), with
+  the per-device permission in the group state and the C API. Still in `core`: the window's input messages, after
+  the measurement above, and the cursor's shape.
+- `osdrop_permissions` gets a `windows` field together with the switches in both apps: the struct is mirrored in
+  C# (`NativePermissions`), so both must change at once.

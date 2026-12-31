@@ -123,7 +123,7 @@ jobs:
 
       - name: Seed the corpora with the protocol fixtures and the fuzz seeds
         run: |
-          for kind in control input transfer discovery crypto group layout; do
+          for kind in control input video transfer discovery crypto group layout; do
             mkdir -p "build/corpus/$kind"
           done
           while IFS=$'\t' read -r file kind _; do
@@ -139,6 +139,7 @@ jobs:
         run: |
           build/fuzz/fuzz/osdrop_control_fuzzer -max_total_time=30 -max_len=65537 build/corpus/control
           build/fuzz/fuzz/osdrop_input_fuzzer -max_total_time=30 -max_len=1185 build/corpus/input
+          build/fuzz/fuzz/osdrop_video_fuzzer -max_total_time=30 -max_len=1185 build/corpus/video
           build/fuzz/fuzz/osdrop_transfer_fuzzer -max_total_time=30 -max_len=65537 build/corpus/transfer
           build/fuzz/fuzz/osdrop_discovery_fuzzer -max_total_time=30 -max_len=512 build/corpus/discovery
           build/fuzz/fuzz/osdrop_crypto_fuzzer -max_total_time=30 -max_len=2048 build/corpus/crypto

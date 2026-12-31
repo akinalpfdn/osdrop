@@ -171,6 +171,10 @@ void Sends::on_motion(const DeviceId& device, const protocol::PointerMotion& mot
     next_.on_motion(device, motion);
 }
 
+void Sends::on_video(const DeviceId& device, const protocol::VideoFragment& fragment) {
+    next_.on_video(device, fragment);
+}
+
 void Sends::on_transfer_opened(const DeviceId& device, std::uint32_t stream_id) {
     next_.on_transfer_opened(device, stream_id);
 }

@@ -150,6 +150,21 @@ std::vector<ControlMessage> boundary_messages() {
                         {.format = protocol::ClipboardFormat::PlainText, .byte_count = 4}}},
         protocol::SendOffer{.send_id = std::numeric_limits<std::uint64_t>::max(), .items = items},
         protocol::SendResult{.send_id = 1, .outcome = protocol::SendOutcome::Failed},
+        protocol::WindowOpen{.window_id = 0xFFFF'FFFF,
+                             .look = {.pixel_width = protocol::kMaxWindowPixels,
+                                      .pixel_height = protocol::kMinWindowPixels,
+                                      .scale_percent = protocol::kMaxScalePercent,
+                                      .title = std::string(protocol::kMaxTitleBytes, 't')},
+                             .app_name = std::string(protocol::kMaxStringBytes, 'a')},
+        protocol::WindowUpdate{.window_id = 1,
+                               .look = {.pixel_width = 2, .pixel_height = 2, .title = ""}},
+        protocol::WindowClose{.window_id = 1, .reason = protocol::WindowCloseReason::Failed},
+        protocol::WindowReturn{.window_id = 1, .reason = protocol::WindowReturnReason::Busy},
+        protocol::KeyframeRequest{.window_id = 0xFFFF'FFFF},
+        protocol::VideoNack{.window_id = 1,
+                            .frame_id = 0xFFFF'FFFF,
+                            .ranges = std::vector<protocol::NackRange>(
+                                protocol::kMaxNackRanges, {.first_fragment = 4095, .count = 1})},
     };
 }
 
@@ -180,7 +195,13 @@ TEST(ControlCodec, EncoderRefusesWhatTheDecoderWouldReject) {
               Error::ValueOutOfRange);
     EXPECT_EQ(encode_error(protocol::HandshakeMessage{.step = 1, .payload = {}}),
               Error::ValueOutOfRange);
-    EXPECT_EQ(encode_error(protocol::Capabilities{.features = 1U << 5U}), Error::ValueOutOfRange);
+    EXPECT_EQ(encode_error(protocol::Capabilities{.features = 1U << 6U}), Error::ValueOutOfRange);
+    EXPECT_EQ(encode_error(protocol::WindowUpdate{
+                  .window_id = 1, .look = {.pixel_width = 3, .pixel_height = 2, .title = ""}}),
+              Error::ValueOutOfRange);
+    EXPECT_EQ(encode_error(protocol::VideoNack{.window_id = 1,
+                                               .ranges = {{.first_fragment = 4095, .count = 2}}}),
+              Error::ValueOutOfRange);
     EXPECT_EQ(encode_error(protocol::SessionSetup{.udp_port = 1, .transfer_token = id(1)}),
               Error::ValueOutOfRange);
     EXPECT_EQ(encode_error(protocol::PeerError{.code = 0}), Error::ValueOutOfRange);

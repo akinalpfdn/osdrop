@@ -83,8 +83,8 @@ The C++ and Swift suites must reach the outcome the manifest lists for each file
 must re-encode byte for byte. `scripts/lint.sh` fails when the files differ from what the generator
 writes.
 
-Each decoder (control messages, input datagrams, transfer messages, the TXT record) has a libFuzzer
-target in `core/fuzz/`; another feeds the Noise handshake reader and the input datagram opener,
+Each decoder (control messages, input and video datagrams, transfer messages, the TXT record) has a
+libFuzzer target in `core/fuzz/`, the video one also driving the frame reassembler; another feeds the Noise handshake reader and the input datagram opener,
 which must never accept a forgery; one feeds the stored group state and rosters from members,
 which must merge the same way in either order, and one the stored layout, screen reports (the
 cursor must never leave a reported desktop) and layout documents. CI runs each for 30 seconds on Linux with Clang, AddressSanitizer and

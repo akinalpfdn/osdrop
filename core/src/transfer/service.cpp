@@ -59,6 +59,11 @@ void TransferService::on_motion(const mesh::DeviceId& device,
     next_.on_motion(device, motion);
 }
 
+void TransferService::on_video(const mesh::DeviceId& device,
+                               const protocol::VideoFragment& fragment) {
+    next_.on_video(device, fragment);
+}
+
 void TransferService::on_transfer_opened(const mesh::DeviceId& device, std::uint32_t stream_id) {
     sender_.opened({.device = device, .id = stream_id});
 }

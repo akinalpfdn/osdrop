@@ -105,6 +105,18 @@ struct Events {
     };
     std::vector<Send> sends;
     std::vector<std::pair<std::uint64_t, osdrop_send_outcome>> send_ends;
+    struct Window {
+        DeviceId device{};
+        std::uint32_t id = 0;
+        std::uint16_t pixel_width = 0;
+        std::string title;
+        std::string app_name;
+        std::vector<Bytes> frames;
+    };
+    std::vector<Window> windows;
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> windows_closed;   ///< ID, reason
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> windows_returned; ///< ID, reason
+    std::vector<std::uint32_t> keyframes_needed;
 
     bool wait_for(const std::function<bool()>& condition) {
         std::unique_lock lock(mutex);
@@ -263,6 +275,43 @@ osdrop_mesh_callbacks callbacks_for(Events& events) {
             e->sends.push_back(std::move(send));
         });
     };
+    callbacks.window_opened = [](void* context, const uint8_t* device_id, uint32_t window_id,
+                                 const osdrop_window_look* look, const char* app_name) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] {
+            Events::Window window{.id = window_id,
+                                  .pixel_width = look->pixel_width,
+                                  .title = look->title,
+                                  .app_name = app_name};
+            std::copy_n(device_id, window.device.size(), window.device.begin());
+            events->windows.push_back(std::move(window));
+        });
+    };
+    callbacks.window_updated = [](void* context, const uint8_t* /*device_id*/,
+                                  uint32_t /*window_id*/, const osdrop_window_look* look) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] { events->windows.back().title = look->title; });
+    };
+    callbacks.window_frame = [](void* context, const uint8_t* /*device_id*/, uint32_t /*window_id*/,
+                                const osdrop_video_frame* frame) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] {
+            events->windows.back().frames.emplace_back(frame->data, frame->data + frame->size);
+        });
+    };
+    callbacks.window_closed = [](void* context, const uint8_t* /*device_id*/, uint32_t window_id,
+                                 uint8_t reason) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] { events->windows_closed.emplace_back(window_id, reason); });
+    };
+    callbacks.window_returned = [](void* context, uint32_t window_id, uint8_t reason) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] { events->windows_returned.emplace_back(window_id, reason); });
+    };
+    callbacks.window_keyframe_needed = [](void* context, uint32_t window_id) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] { events->keyframes_needed.push_back(window_id); });
+    };
     callbacks.send_finished = [](void* context, const uint8_t* /*device_id*/, uint64_t send_id,
                                  osdrop_send_outcome outcome) {
         auto* e = static_cast<Events*>(context);
@@ -324,7 +373,7 @@ struct CMesh {
                                         .group_state_size = state.size(),
                                         .layout_state = layout.empty() ? nullptr : layout.data(),
                                         .layout_state_size = layout.size(),
-                                        .features = 0x1F,
+                                        .features = 0x3F,
                                         .max_transfer_streams = 4,
                                         .listen_port = 0};
         const osdrop_mesh_callbacks callbacks = callbacks_for(events);
@@ -759,7 +808,7 @@ TEST(CapiMesh, InvalidConfigurationsAreRefused) {
     config.device_name = long_name.c_str();
     EXPECT_EQ(create(config), OSDROP_ERROR_INVALID_STRING);
     config = good;
-    config.features = 1U << 5U;
+    config.features = 1U << 6U;
     EXPECT_EQ(create(config), OSDROP_ERROR_VALUE_OUT_OF_RANGE);
     config = good;
     config.max_transfer_streams = 9;
@@ -774,7 +823,7 @@ TEST(CapiMesh, InvalidConfigurationsAreRefused) {
     config.group_state = foreign.data();
     config.group_state_size = foreign.size();
     EXPECT_EQ(create(config), OSDROP_ERROR_BAD_MAGIC);
-    const Bytes newer{'O', 'D', 'G', 'S', 3};
+    const Bytes newer{'O', 'D', 'G', 'S', 4};
     config.group_state = newer.data();
     config.group_state_size = newer.size();
     EXPECT_EQ(create(config), OSDROP_ERROR_UNSUPPORTED_VERSION) << "kept, never overwritten";
@@ -1373,6 +1422,80 @@ TEST(CapiMesh, TransferThroughputOnLoopback) {
     const double rate = static_cast<double>(megabytes) * 1.048576 / seconds;
     std::cout << megabytes << " MiB in " << seconds << " s: " << rate << " MB/s\n";
     RecordProperty("megabytes_per_second", std::to_string(rate));
+}
+
+TEST(CapiMesh, AWindowIsSharedShownAndGivenBack) {
+    CMesh mac(1, "Mac");
+    CMesh pc(2, "PC");
+    pair(pc, mac);
+    ASSERT_TRUE(mac.events.wait_for([&] { return mac.events.connected == 1; }));
+    ASSERT_TRUE(grouped(mac, pc));
+
+    osdrop_window_look look{
+        .pixel_width = 640, .pixel_height = 480, .scale_percent = 200, .title = "main.swift"};
+    std::uint32_t id = 0;
+    ASSERT_EQ(osdrop_mesh_share_window(mac.mesh, pc.device_id.data(), &look, "Xcode", &id),
+              OSDROP_OK);
+    ASSERT_TRUE(pc.events.wait_for([&] { return pc.events.windows.size() == 1; }));
+    ASSERT_TRUE(mac.events.wait_for([&] { return !mac.events.keyframes_needed.empty(); }));
+    const Bytes picture(20'000, 0x5A);
+    const osdrop_video_frame frame{.data = picture.data(),
+                                   .size = picture.size(),
+                                   .capture_time_us = 1,
+                                   .keyframe = 1,
+                                   .codec_config = 1};
+    ASSERT_EQ(osdrop_mesh_send_window_frame(mac.mesh, id, &frame), OSDROP_OK);
+    look.title = "";
+    ASSERT_EQ(osdrop_mesh_update_window(mac.mesh, id, &look), OSDROP_OK);
+    ASSERT_TRUE(pc.events.wait_for([&] {
+        return pc.events.windows[0].frames.size() == 1 && pc.events.windows[0].title.empty();
+    }));
+    {
+        const std::lock_guard lock(pc.events.mutex);
+        const Events::Window& window = pc.events.windows[0];
+        EXPECT_EQ(window.device, mac.device_id);
+        EXPECT_EQ(window.id, id);
+        EXPECT_EQ(window.pixel_width, 640);
+        EXPECT_EQ(window.app_name, "Xcode");
+        EXPECT_EQ(window.frames[0], picture);
+    }
+    EXPECT_EQ(osdrop_mesh_request_window_keyframe(pc.mesh, mac.device_id.data(), id), OSDROP_OK);
+    ASSERT_EQ(
+        osdrop_mesh_return_window(pc.mesh, mac.device_id.data(), id, OSDROP_WINDOW_CLOSED_BY_USER),
+        OSDROP_OK);
+    ASSERT_TRUE(mac.events.wait_for([&] { return mac.events.windows_returned.size() == 1; }));
+    EXPECT_EQ(mac.events.read([&] { return mac.events.windows_returned[0]; }),
+              (std::pair<std::uint32_t, std::uint8_t>{id, OSDROP_WINDOW_CLOSED_BY_USER}));
+    EXPECT_EQ(osdrop_mesh_close_window(mac.mesh, id, OSDROP_WINDOW_BROUGHT_BACK),
+              OSDROP_ERROR_NOT_FOUND);
+}
+
+TEST(CapiMesh, WindowCommandsRefuseInvalidArguments) {
+    const CMesh mac(1, "Mac");
+    const DeviceId stranger{9};
+    const osdrop_window_look look{
+        .pixel_width = 640, .pixel_height = 480, .scale_percent = 200, .title = "a"};
+    std::uint32_t id = 0;
+    EXPECT_EQ(osdrop_mesh_share_window(mac.mesh, stranger.data(), &look, "App", &id),
+              OSDROP_ERROR_INVALID_STATE);
+    EXPECT_EQ(osdrop_mesh_share_window(mac.mesh, stranger.data(), &look, nullptr, &id),
+              OSDROP_ERROR_INVALID_ARGUMENT);
+    const Bytes picture(10, 1);
+    osdrop_video_frame frame{.data = picture.data(),
+                             .size = picture.size(),
+                             .capture_time_us = 1,
+                             .keyframe = 0,
+                             .codec_config = 1};
+    EXPECT_EQ(osdrop_mesh_send_window_frame(mac.mesh, 1, &frame), OSDROP_ERROR_INVALID_ARGUMENT)
+        << "a codec configuration comes only with a keyframe";
+    frame.codec_config = 0;
+    frame.size = 0;
+    EXPECT_EQ(osdrop_mesh_send_window_frame(mac.mesh, 1, &frame), OSDROP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(osdrop_mesh_close_window(mac.mesh, 1, static_cast<osdrop_window_close_reason>(4)),
+              OSDROP_ERROR_VALUE_OUT_OF_RANGE);
+    EXPECT_EQ(osdrop_mesh_return_window(mac.mesh, stranger.data(), 1,
+                                        static_cast<osdrop_window_return_reason>(5)),
+              OSDROP_ERROR_VALUE_OUT_OF_RANGE);
 }
 
 } // namespace

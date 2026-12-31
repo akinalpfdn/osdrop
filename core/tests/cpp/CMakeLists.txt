@@ -34,6 +34,7 @@ add_executable(osdrop_core_tests
     layout_document_test.cpp
     layout_screens_test.cpp
     layout_sync_test.cpp
+    media_test.cpp
     mesh_test.cpp
     noise_handshake_test.cpp
     noise_vectors_test.cpp
@@ -41,6 +42,7 @@ add_executable(osdrop_core_tests
     roster_test.cpp
     protocol_fixture_test.cpp
     session_engine_test.cpp
+    shared_windows_test.cpp
     transfer_files_test.cpp
     transfer_manifest_test.cpp
     transfer_names_test.cpp

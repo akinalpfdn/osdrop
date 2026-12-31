@@ -62,10 +62,12 @@ TEST(NoiseHandshake, BothSidesAuthenticateAndAgreeOnKeys) {
     EXPECT_EQ(i.input_receive, r.input_send);
     EXPECT_EQ(i.transfer_send, r.transfer_receive);
     EXPECT_EQ(i.transfer_receive, r.transfer_send);
+    EXPECT_EQ(i.video_send, r.video_receive);
+    EXPECT_EQ(i.video_receive, r.video_send);
     // Every key is distinct: per direction and per channel.
-    const std::set<crypto::Key> distinct{i.input_send, i.input_receive, i.transfer_send,
-                                         i.transfer_receive};
-    EXPECT_EQ(distinct.size(), 4U);
+    const std::set<crypto::Key> distinct{i.input_send,       i.input_receive, i.transfer_send,
+                                         i.transfer_receive, i.video_send,    i.video_receive};
+    EXPECT_EQ(distinct.size(), 6U);
 
     auto send = i.control_send;
     auto receive = r.control_receive;
@@ -209,6 +211,10 @@ TEST(SessionKeys, MatchTheDocumentedDerivation) {
         key_from_hex("3f24e3531f420f01b80e8768382548837288f23edfb4bb1b67a3d8b76312a34a");
     const auto transfer_second =
         key_from_hex("682c04edd1fdcc99a466107cfd908611dab7421e77305c70ab79e7c8d4114234");
+    const auto video_first =
+        key_from_hex("62962959465b81595c55823f9f098e6b319fbf71d3dbb808e9d6fe6cb13bd5fb");
+    const auto video_second =
+        key_from_hex("e0fd6ab1fdbc1a50869efc41792f859c61fb75645e505e16e15db23271393670");
 
     auto initiator = crypto::derive_session_keys(chaining_key, {}, {}, HandshakeRole::Initiator);
     auto responder = crypto::derive_session_keys(chaining_key, {}, {}, HandshakeRole::Responder);
@@ -216,6 +222,9 @@ TEST(SessionKeys, MatchTheDocumentedDerivation) {
     EXPECT_EQ(initiator.input_receive, input_second);
     EXPECT_EQ(initiator.transfer_send, transfer_first);
     EXPECT_EQ(initiator.transfer_receive, transfer_second);
+    EXPECT_EQ(initiator.video_send, video_first);
+    EXPECT_EQ(initiator.video_receive, video_second);
+    EXPECT_EQ(responder.video_send, video_second);
     EXPECT_EQ(responder.input_send, input_second);
     EXPECT_EQ(responder.transfer_send, transfer_second);
 

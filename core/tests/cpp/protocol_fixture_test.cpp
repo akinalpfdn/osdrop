@@ -2,6 +2,7 @@
 #include "protocol/control_messages.hpp"
 #include "protocol/input_messages.hpp"
 #include "protocol/transfer_messages.hpp"
+#include "protocol/video_messages.hpp"
 
 #include <gtest/gtest.h>
 
@@ -47,6 +48,21 @@ Outcome decode(const Fixture& fixture, const std::vector<std::uint8_t>& bytes) {
             [](const protocol::InputDatagram& d) { return protocol::type_of(d.message); },
             protocol::encode_input);
     }
+    if (fixture.kind == "video") {
+        return run(
+            protocol::decode_video(bytes),
+            [](const protocol::VideoDatagram& /*d*/) { return protocol::VideoFragment::kType; },
+            [](const protocol::VideoDatagram& d) {
+                using Result = osdrop::Expected<std::vector<std::uint8_t>, osdrop::Error>;
+                std::vector<std::uint8_t> out(protocol::kMaxInputPlaintextSize);
+                const auto size = protocol::encode_video(d, out);
+                if (!size) {
+                    return Result::failure(size.error());
+                }
+                out.resize(size.value());
+                return Result(std::move(out));
+            });
+    }
     EXPECT_EQ(fixture.kind, "transfer");
     return run(
         protocol::decode_transfer(bytes),
@@ -78,10 +94,11 @@ TEST(ProtocolFixtures, CoverEveryMessageType) {
         }
     }
     const std::map<std::string, std::vector<int>> expected{
-        {"control",
-         {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x10, 0x11, 0x12, 0x20,
-          0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x30, 0x31, 0x32, 0x40, 0x50, 0x51}},
+        {"control", {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x10, 0x11,
+                     0x12, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x30, 0x31,
+                     0x32, 0x40, 0x50, 0x51, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65}},
         {"input", {0x01, 0x02}},
+        {"video", {0x10}},
         {"transfer", {0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88}},
     };
     ASSERT_EQ(expected.at("control").size(), std::variant_size_v<protocol::ControlMessage>);
@@ -110,6 +127,13 @@ TEST(ProtocolFixtures, CoverEveryDecodingErrorOfEveryKind) {
             EXPECT_TRUE(errors[kind].contains(static_cast<int>(error)))
                 << "no " << kind << " fixture for error " << static_cast<int>(error);
         }
+    }
+    // A video datagram's payload runs to its end, so it has no trailing bytes.
+    for (const auto error : {protocol::Error::Truncated, protocol::Error::BadMagic,
+                             protocol::Error::UnsupportedVersion, protocol::Error::UnknownType,
+                             protocol::Error::ValueOutOfRange, protocol::Error::TooLarge}) {
+        EXPECT_TRUE(errors["video"].contains(static_cast<int>(error)))
+            << "no video fixture for error " << static_cast<int>(error);
     }
     EXPECT_TRUE(errors["control"].contains(static_cast<int>(protocol::Error::InvalidString)));
     EXPECT_TRUE(errors["transfer"].contains(static_cast<int>(protocol::Error::InvalidString)));

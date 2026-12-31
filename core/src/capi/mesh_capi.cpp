@@ -16,6 +16,7 @@
 #include "transfer/files.hpp"
 #include "transfer/service.hpp"
 #include "transport/asio_node.hpp"
+#include "window/shared_windows.hpp"
 
 #include <osdrop/osdrop.h>
 
@@ -43,6 +44,7 @@ namespace mesh = osdrop::mesh;
 namespace protocol = osdrop::protocol;
 namespace sending = osdrop::sending;
 namespace transfer = osdrop::transfer;
+namespace window = osdrop::window;
 using osdrop::Error;
 using osdrop::TimePoint;
 
@@ -54,7 +56,8 @@ static_assert(OSDROP_FEATURE_TAKES_CONTROL == protocol::kFeatureTakesControl &&
               OSDROP_FEATURE_DRAG_SOURCE == protocol::kFeatureDragSource &&
               OSDROP_FEATURE_DRAG_TARGET == protocol::kFeatureDragTarget &&
               OSDROP_FEATURE_CLIPBOARD == protocol::kFeatureClipboard &&
-              OSDROP_FEATURE_FILES == protocol::kFeatureFiles);
+              OSDROP_FEATURE_FILES == protocol::kFeatureFiles &&
+              OSDROP_FEATURE_WINDOWS == protocol::kFeatureWindows);
 static_assert(OSDROP_MONITOR_KEY_SIZE == protocol::kIdSize &&
               OSDROP_MAX_MONITORS == protocol::kMaxMonitors);
 static_assert(OSDROP_OBJECT_DRAG == static_cast<int>(protocol::ObjectKind::Drag) &&
@@ -166,6 +169,14 @@ osdrop_input to_input(const control::Injection& injection) {
     return input;
 }
 
+/// Refers to `look`'s title, so it is valid as long as `look` is.
+osdrop_window_look describe(const protocol::WindowLook& look) {
+    return {.pixel_width = look.pixel_width,
+            .pixel_height = look.pixel_height,
+            .scale_percent = look.scale_percent,
+            .title = look.title.c_str()};
+}
+
 osdrop_result to_result(const osdrop::Status<Error>& status) {
     return status ? OSDROP_OK : to_result(status.error());
 }
@@ -263,18 +274,21 @@ class CallbackObserver final : public group::GroupObserver,
                                public clipboard::ClipboardObserver,
                                public sending::SendsObserver,
                                public control::ControlObserver,
+                               public window::SharedWindowsObserver,
                                public mesh::MeshObserver {
 public:
     explicit CallbackObserver(const osdrop_mesh_callbacks& callbacks) : callbacks_(callbacks) {}
 
     /// The layers to tell about group changes; set once, before the mesh starts.
     void follow(layout::Layout& arrangement, transfer::TransferService& transfers,
-                sending::Sends& sends, clipboard::Clipboard& shared, control::Control& input) {
+                sending::Sends& sends, clipboard::Clipboard& shared, control::Control& input,
+                window::SharedWindows& windows) {
         layout_ = &arrangement;
         transfers_ = &transfers;
         sends_ = &sends;
         clipboard_ = &shared;
         control_ = &input;
+        windows_ = &windows;
     }
 
     // --- group::GroupObserver ---
@@ -294,6 +308,9 @@ public:
         if (control_ != nullptr) {
             control_->set_controllers(state.controllers());
             control_->set_file_senders(state.file_senders());
+        }
+        if (windows_ != nullptr) {
+            windows_->set_window_sources(state.window_sources());
         }
         if (callbacks_.group_changed != nullptr) {
             const std::vector<std::uint8_t> bytes = group::encode_state(state);
@@ -361,6 +378,8 @@ public:
                     const protocol::ControlMessage& /*message*/) override {}
     void on_motion(const mesh::DeviceId& /*device*/,
                    const protocol::PointerMotion& /*motion*/) override {}
+    void on_video(const mesh::DeviceId& /*device*/,
+                  const protocol::VideoFragment& /*fragment*/) override {}
     void on_transfer_opened(const mesh::DeviceId& /*device*/, std::uint32_t /*stream*/) override {}
     void on_transfer_message(const mesh::DeviceId& /*device*/, std::uint32_t /*stream*/,
                              const protocol::TransferMessage& /*message*/) override {}
@@ -567,6 +586,55 @@ public:
         }
     }
 
+    // --- window::SharedWindowsObserver ---
+    void on_window_returned(std::uint32_t window_id,
+                            std::optional<protocol::WindowReturnReason> reason) override {
+        if (callbacks_.window_returned != nullptr) {
+            callbacks_.window_returned(callbacks_.context, window_id,
+                                       reason ? static_cast<std::uint8_t>(*reason) : 0U);
+        }
+    }
+    void on_keyframe_needed(std::uint32_t window_id) override {
+        if (callbacks_.window_keyframe_needed != nullptr) {
+            callbacks_.window_keyframe_needed(callbacks_.context, window_id);
+        }
+    }
+    void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
+                          const std::string& app_name) override {
+        if (callbacks_.window_opened != nullptr) {
+            const osdrop_window_look appearance = describe(look);
+            callbacks_.window_opened(callbacks_.context, id.owner.data(), id.window_id, &appearance,
+                                     app_name.c_str());
+        }
+    }
+    void on_window_updated(const window::ShownWindowId& id,
+                           const protocol::WindowLook& look) override {
+        if (callbacks_.window_updated != nullptr) {
+            const osdrop_window_look appearance = describe(look);
+            callbacks_.window_updated(callbacks_.context, id.owner.data(), id.window_id,
+                                      &appearance);
+        }
+    }
+    void on_window_closed(const window::ShownWindowId& id,
+                          std::optional<protocol::WindowCloseReason> reason) override {
+        if (callbacks_.window_closed != nullptr) {
+            callbacks_.window_closed(callbacks_.context, id.owner.data(), id.window_id,
+                                     reason ? static_cast<std::uint8_t>(*reason) : 0U);
+        }
+    }
+    void on_window_frame(const window::ShownWindowId& id,
+                         const osdrop::media::CompletedFrame& frame) override {
+        if (callbacks_.window_frame != nullptr) {
+            const osdrop_video_frame video{.data = frame.data.data(),
+                                           .size = frame.data.size(),
+                                           .capture_time_us = frame.capture_time_us,
+                                           .keyframe = static_cast<std::uint8_t>(frame.keyframe),
+                                           .codec_config =
+                                               static_cast<std::uint8_t>(frame.codec_config)};
+            callbacks_.window_frame(callbacks_.context, id.owner.data(), id.window_id, &video);
+        }
+    }
+
     void on_drag_withdrawn(std::uint32_t drag_id) override {
         if (callbacks_.drag_withdrawn != nullptr) {
             callbacks_.drag_withdrawn(callbacks_.context, drag_id);
@@ -591,6 +659,7 @@ private:
     sending::Sends* sends_ = nullptr;
     clipboard::Clipboard* clipboard_ = nullptr;
     control::Control* control_ = nullptr;
+    window::SharedWindows* windows_ = nullptr;
 };
 
 /// File work on the file thread; results back on the node's I/O thread, with the mesh flushed.
@@ -755,6 +824,7 @@ struct osdrop_mesh {
     CallbackObserver observer;
     transfer::FileThread file_thread;
     NodeExecutor executor;
+    std::unique_ptr<window::SharedWindows> windows;
     std::unique_ptr<control::Control> control;
     std::unique_ptr<clipboard::Clipboard> clipboard;
     std::unique_ptr<sending::Sends> sends;
@@ -763,6 +833,40 @@ struct osdrop_mesh {
     std::unique_ptr<group::Group> group;
     std::unique_ptr<osdrop::transport::AsioNode> node; // declared last: stopped first
 };
+
+namespace {
+
+protocol::WindowLook read_look(const osdrop_window_look& look) {
+    return {.pixel_width = look.pixel_width,
+            .pixel_height = look.pixel_height,
+            .scale_percent = look.scale_percent,
+            .title = look.title};
+}
+
+static_assert(OSDROP_WINDOW_BROUGHT_BACK ==
+                  static_cast<int>(protocol::WindowCloseReason::BroughtBack) &&
+              OSDROP_WINDOW_APP_CLOSED ==
+                  static_cast<int>(protocol::WindowCloseReason::AppClosed) &&
+              OSDROP_WINDOW_CLOSE_FAILED == static_cast<int>(protocol::WindowCloseReason::Failed));
+static_assert(
+    OSDROP_WINDOW_CLOSED_BY_USER == static_cast<int>(protocol::WindowReturnReason::ClosedByUser) &&
+    OSDROP_WINDOW_NOT_PERMITTED == static_cast<int>(protocol::WindowReturnReason::NotPermitted) &&
+    OSDROP_WINDOW_RETURN_FAILED == static_cast<int>(protocol::WindowReturnReason::Failed) &&
+    OSDROP_WINDOW_BUSY == static_cast<int>(protocol::WindowReturnReason::Busy));
+
+/// Runs one command of the windows layer on the mesh's thread and waits for its result.
+template <typename Command>
+osdrop_result on_windows(osdrop_mesh& mesh, Command command) {
+    auto result = osdrop::Status<Error>::failure(Error::Internal);
+    window::SharedWindows& windows = *mesh.windows;
+    static_cast<void>(mesh.node->run_and_wait([&](mesh::Mesh& node_mesh, TimePoint now) {
+        result = command(windows);
+        node_mesh.flush(now);
+    }));
+    return to_result(result);
+}
+
+} // namespace
 
 extern "C" {
 
@@ -815,13 +919,19 @@ osdrop_result osdrop_mesh_create(const osdrop_mesh_config* config,
     if (!handle) {
         return OSDROP_ERROR_INTERNAL;
     }
-    // mesh → group → layout → transfers → sends → clipboard → control → callbacks; the sends, the
-    // clipboard and the control also stand between the transfers and the callbacks, the control
-    // between the layout and them.
+    // mesh → group → layout → transfers → sends → clipboard → control → windows → callbacks; the
+    // sends, the clipboard and the control also stand between the transfers and the callbacks, the
+    // control between the layout and them.
     const mesh::DeviceId self = osdrop::crypto::device_id(identity.value().public_key());
+    window::WindowTunables window_tunables;
+    if ((config->features & protocol::kFeatureWindows) == 0) {
+        window_tunables.max_shown = 0; // a member that opens one anyway gets it back
+    }
+    handle->windows = std::make_unique<window::SharedWindows>(window_tunables, handle->observer,
+                                                              handle->observer);
     handle->control = std::make_unique<control::Control>(
         self, mesh_config.platform, control::ControlTunables{}, handle->observer, handle->observer,
-        handle->observer, handle->observer);
+        handle->observer, *handle->windows);
     handle->clipboard = std::make_unique<clipboard::Clipboard>(self, handle->observer,
                                                                *handle->control, *handle->control);
     handle->sends = std::make_unique<sending::Sends>(self, handle->observer, *handle->clipboard,
@@ -832,13 +942,14 @@ osdrop_result osdrop_mesh_create(const osdrop_mesh_config* config,
     handle->layout = std::make_unique<layout::Layout>(self, std::move(arrangement.value()),
                                                       *handle->control, *handle->transfers);
     handle->observer.follow(*handle->layout, *handle->transfers, *handle->sends, *handle->clipboard,
-                            *handle->control);
+                            *handle->control, *handle->windows);
     handle->layout->group_changed(state.value().group_id, members_of(state.value()));
     handle->transfers->set_files_permitted(state.value().file_senders());
     handle->sends->set_file_senders(state.value().file_senders());
     handle->clipboard->set_members(state.value().clipboard_members());
     handle->control->set_controllers(state.value().controllers());
     handle->control->set_file_senders(state.value().file_senders());
+    handle->windows->set_window_sources(state.value().window_sources());
     handle->group = std::make_unique<group::Group>(
         group::GroupConfig{.platform = mesh_config.platform, .device_name = name}, identity.value(),
         std::move(state.value()), handle->random, handle->observer, *handle->layout);
@@ -848,17 +959,19 @@ osdrop_result osdrop_mesh_create(const osdrop_mesh_config* config,
     sending::Sends& send_layer = *handle->sends;
     clipboard::Clipboard& clipboard_layer = *handle->clipboard;
     control::Control& control_layer = *handle->control;
+    window::SharedWindows& window_layer = *handle->windows;
     auto node = osdrop::transport::AsioNode::create(
         std::move(mesh_config), std::move(identity.value()), handle->random, member_layer,
         osdrop::transport::NodeOptions{.listen_port = config->listen_port},
         [&member_layer, &arrangement_layer, &transfer_layer, &send_layer, &clipboard_layer,
-         &control_layer](mesh::Mesh& mesh) {
+         &control_layer, &window_layer](mesh::Mesh& mesh) {
             member_layer.attach(mesh);
             arrangement_layer.attach(mesh);
             transfer_layer.attach(mesh);
             send_layer.attach(mesh, transfer_layer);
             clipboard_layer.attach(mesh, transfer_layer);
             control_layer.attach(mesh, arrangement_layer, transfer_layer);
+            window_layer.attach(mesh);
         });
     if (!node) {
         return to_result(node.error());
@@ -1043,12 +1156,13 @@ osdrop_result osdrop_mesh_set_permissions(osdrop_mesh* mesh, const uint8_t* devi
         return OSDROP_ERROR_INVALID_ARGUMENT;
     }
     const protocol::Id device = read_id(device_id);
-    const group::Permissions wanted{.control = permissions->control == 1,
-                                    .files = permissions->files == 1,
-                                    .clipboard = permissions->clipboard == 1};
     auto result = osdrop::Status<Error>::failure(Error::Internal);
     group::Group& member_layer = *mesh->group;
     static_cast<void>(mesh->node->run_and_wait([&](mesh::Mesh& /*mesh*/, TimePoint now) {
+        group::Permissions wanted = member_layer.state().permissions_for(device);
+        wanted.control = permissions->control == 1;
+        wanted.files = permissions->files == 1;
+        wanted.clipboard = permissions->clipboard == 1;
         result = member_layer.set_permissions(device, wanted, now);
     }));
     return to_result(result);
@@ -1478,6 +1592,102 @@ osdrop_result osdrop_mesh_answer_send(osdrop_mesh* mesh, const uint8_t* device_i
         node_mesh.flush(now);
     }));
     return result ? OSDROP_OK : to_result(result.error());
+}
+
+osdrop_result osdrop_mesh_share_window(osdrop_mesh* mesh, const uint8_t* device_id,
+                                       const osdrop_window_look* look, const char* app_name,
+                                       uint32_t* out_window_id) {
+    if (mesh == nullptr || device_id == nullptr || look == nullptr || look->title == nullptr ||
+        app_name == nullptr || out_window_id == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const mesh::DeviceId device = read_id(device_id);
+    const protocol::WindowLook appearance = read_look(*look);
+    const std::string app = app_name;
+    auto result = osdrop::Expected<std::uint32_t, Error>::failure(Error::Internal);
+    window::SharedWindows& windows = *mesh->windows;
+    static_cast<void>(mesh->node->run_and_wait([&](mesh::Mesh& node_mesh, TimePoint now) {
+        result = windows.share(device, appearance, app);
+        node_mesh.flush(now);
+    }));
+    if (!result) {
+        return to_result(result.error());
+    }
+    *out_window_id = result.value();
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_mesh_update_window(osdrop_mesh* mesh, uint32_t window_id,
+                                        const osdrop_window_look* look) {
+    if (mesh == nullptr || look == nullptr || look->title == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const protocol::WindowLook appearance = read_look(*look);
+    return on_windows(*mesh, [&](window::SharedWindows& windows) {
+        return windows.update(window_id, appearance);
+    });
+}
+
+osdrop_result osdrop_mesh_send_window_frame(osdrop_mesh* mesh, uint32_t window_id,
+                                            const osdrop_video_frame* frame) {
+    if (mesh == nullptr || frame == nullptr || frame->data == nullptr || frame->size == 0 ||
+        frame->keyframe > 1 || frame->codec_config > frame->keyframe) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    if (frame->size > std::size_t{protocol::kMaxFragmentsPerFrame} * protocol::kMaxVideoPayload) {
+        return OSDROP_ERROR_TOO_LARGE;
+    }
+    // Encoders call this from their own thread and must not wait for the network's.
+    mesh->node->run([&windows = *mesh->windows, window_id,
+                     data = std::vector<std::uint8_t>(frame->data, frame->data + frame->size),
+                     captured = frame->capture_time_us, keyframe = frame->keyframe == 1,
+                     config = frame->codec_config == 1](mesh::Mesh& node_mesh, TimePoint now) {
+        static_cast<void>(windows.send_frame(window_id,
+                                             {.keyframe = keyframe,
+                                              .codec_config = config,
+                                              .capture_time_us = captured,
+                                              .data = data},
+                                             now)); // closed meanwhile: nobody misses the frame
+        node_mesh.flush(now);
+    });
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_mesh_close_window(osdrop_mesh* mesh, uint32_t window_id,
+                                       osdrop_window_close_reason reason) {
+    if (mesh == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    if (reason < OSDROP_WINDOW_BROUGHT_BACK || reason > OSDROP_WINDOW_CLOSE_FAILED) {
+        return OSDROP_ERROR_VALUE_OUT_OF_RANGE;
+    }
+    return on_windows(*mesh, [&](window::SharedWindows& windows) {
+        return windows.close(window_id, static_cast<protocol::WindowCloseReason>(reason));
+    });
+}
+
+osdrop_result osdrop_mesh_return_window(osdrop_mesh* mesh, const uint8_t* device_id,
+                                        uint32_t window_id, osdrop_window_return_reason reason) {
+    if (mesh == nullptr || device_id == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    if (reason < OSDROP_WINDOW_CLOSED_BY_USER || reason > OSDROP_WINDOW_BUSY) {
+        return OSDROP_ERROR_VALUE_OUT_OF_RANGE;
+    }
+    const window::ShownWindowId id{.owner = read_id(device_id), .window_id = window_id};
+    return on_windows(*mesh, [&](window::SharedWindows& windows) {
+        return windows.return_window(id, static_cast<protocol::WindowReturnReason>(reason));
+    });
+}
+
+osdrop_result osdrop_mesh_request_window_keyframe(osdrop_mesh* mesh, const uint8_t* device_id,
+                                                  uint32_t window_id) {
+    if (mesh == nullptr || device_id == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const window::ShownWindowId id{.owner = read_id(device_id), .window_id = window_id};
+    return on_windows(*mesh,
+                      [&](window::SharedWindows& windows) { return windows.request_keyframe(id); });
 }
 
 osdrop_result osdrop_mesh_cancel_transfer(osdrop_mesh* mesh, uint64_t transfer_id) {

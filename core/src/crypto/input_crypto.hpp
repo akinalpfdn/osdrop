@@ -1,6 +1,7 @@
 #pragma once
 
-// Encryption of input datagrams (docs/PROTOCOL.md, "Encryption"): the 12-byte input header stays
+// Encryption of datagrams (docs/PROTOCOL.md, "Encryption"), input and video alike, each family
+// with keys and a sequence of its own: the 12-byte datagram header stays
 // in clear as associated data, its sequence number is the nonce, the body is encrypted in place
 // and followed by the tag.
 
