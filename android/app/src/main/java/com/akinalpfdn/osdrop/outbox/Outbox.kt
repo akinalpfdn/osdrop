@@ -9,15 +9,15 @@ import com.akinalpfdn.osdrop.core.Mesh
 import com.akinalpfdn.osdrop.core.SendOutcome
 import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
-/** A send from this phone: on its way while [outcome] is null. */
-data class OutgoingSend(val id: Long, val to: String, val count: Int, val outcome: SendOutcome? = null) {
+/**
+ * A send from this phone: on its way while [outcome] is null. [id] is core's number for it, unique
+ * only within one mesh; [key] is this list's own.
+ */
+data class OutgoingSend(val key: Long, val id: Long, val to: String, val count: Int, val outcome: SendOutcome? = null) {
     /** Unique in the home screen's list, beside the sends arriving from computers. */
-    val listKey: String get() = "out-$id"
+    val listKey: String get() = "out-$key"
 }
 
 /**
@@ -28,8 +28,8 @@ class Outbox(private val resolver: ContentResolver, private val cacheRoot: File)
     private val lock = Any()
     private var mesh: Mesh? = null
     private val folders = mutableMapOf<Long, File>()
-    private val mutableSends = MutableStateFlow<List<OutgoingSend>>(emptyList())
-    val sends: StateFlow<List<OutgoingSend>> = mutableSends.asStateFlow()
+    private val list = SendList()
+    val sends: StateFlow<List<OutgoingSend>> = list.sends
 
     fun attach(mesh: Mesh) {
         synchronized(lock) { this.mesh = mesh }
@@ -40,6 +40,7 @@ class Outbox(private val resolver: ContentResolver, private val cacheRoot: File)
             mesh = null
             folders.clear()
         }
+        list.meshStopped()
         File(cacheRoot, OUTGOING).deleteRecursively()
     }
 
@@ -60,7 +61,7 @@ class Outbox(private val resolver: ContentResolver, private val cacheRoot: File)
             return false
         }
         synchronized(lock) { folders[id] = folder }
-        mutableSends.update { it + OutgoingSend(id, name, files.size) }
+        list.started(id, name, files.size)
         return true
     }
 
@@ -68,7 +69,7 @@ class Outbox(private val resolver: ContentResolver, private val cacheRoot: File)
     fun onSendFinished(sendId: Long, outcome: Int) {
         val folder = synchronized(lock) { folders.remove(sendId) }
         folder?.deleteRecursively()
-        mutableSends.update { list -> list.map { if (it.id == sendId) it.copy(outcome = SendOutcome.of(outcome)) else it } }
+        list.finished(sendId, SendOutcome.of(outcome))
     }
 
     /** The shared item as a file in [folder], with its MIME type; null when it cannot be read. */
