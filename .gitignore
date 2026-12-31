@@ -47,3 +47,5 @@ windows/installer/Output/
 android/.gradle/
 android/local.properties
 android/app/.cxx/
+android/app/release/
+android/.idea/

@@ -904,3 +904,14 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Why:** Minor 1 has not shipped, so a second minor only adds a compatibility rule nobody needs. One project keeps one core package build and one set of signing settings. An extension has a tight memory limit and is ended when the sheet closes, while a send lasts as long as the computer fetches; it would also need the identity and group state shared with it. Writing to Photos needs a permission the user grants for a reason they can see.
 **Trade-offs:** A file shared while Osdrop is closed waits until the app is opened. The Mac's sources the phone builds must stay free of AppKit.
 **Revisit if:** iOS gives share extensions longer network time, or users expect files to leave without opening the app.
+
+---
+
+## 2026-12-31 — Windows move between computers as a live picture, through a virtual display
+**Chosen:** User decision: a window dragged through the edge opens as a window on the other computer and is used from there, while its app keeps running where it was. This changes the scope, which said that no pixels are sent. The window moves to a virtual display made for it, so it leaves its own computer's screen; that display is captured, encoded and shown in an ordinary window, and the cursor entering that window crosses to the virtual display. Mac to PC comes first and ends with a go/no-go on text sharpness and latency; then dragging, PC to Mac, and every direction. Windows gets Osplay's signed Virtual Display Driver, so Osdrop is no longer driver-free there. The code is copied from Osplay at a recorded commit, as before.
+**Alternatives:** Leaving it to Osplay; capturing the window where it stands on the Mac's screen; building the drag first.
+**Why:** The gesture, the arrangement and the input control are Osdrop's, and Osplay sends no input by design. A window captured in place would stay on the Mac's screen, and clicks sent to it would need it in front there. Menus and dialogs open on the same virtual display, so they are captured too. Text sharpness decides whether the feature is worth using, so it is tested before the drag is built.
+**Trade-offs:** Osdrop needs Screen Recording permission on the Mac and a driver on Windows. The computer that runs the app has one cursor and one keyboard focus, so nobody else can use it meanwhile. The private `CGVirtualDisplay` API can break with a macOS release.
+**Revisit if:** The Phase 24 test finds text too soft or the latency too high, or macOS drops the virtual display API.
+
+---

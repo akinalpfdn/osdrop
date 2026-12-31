@@ -6,7 +6,7 @@ Osdrop lets one keyboard and mouse move across several computers on the same loc
 
 It works in every direction between macOS and Windows: Mac ↔ PC, Mac ↔ Mac and PC ↔ PC, with any number of computers in one arrangement, and whichever computer's mouse and keyboard are in use drive the others. Apple's Universal Control does this between Apple devices on one Apple ID; Osdrop is for mixed desks.
 
-It is not screen sharing (that is Osplay, the sibling project) and not remote desktop over the internet. No pixels are sent; each computer keeps its own monitors.
+It is not a second monitor (that is Osplay, the sibling project) and not remote desktop over the internet. Each computer keeps its own monitors. The one thing sent as a picture is a window the user moves to another computer (Phases 24–27, user decision 2026-12-31): its app keeps running where it was.
 
 The project is open source (MIT), distributed as a notarized macOS app and a Windows installer, with no backend services of any kind.
 
@@ -276,10 +276,11 @@ Phase 5 writes the authoritative `docs/PROTOCOL.md` and fixtures in `protocol/fi
 - Linux endpoints (X11, and Wayland through libei / the input-capture portal).
 - Homebrew cask and winget manifest; Windows code signing (SignPath Foundation), which would also allow `uiAccess`.
 - Phones (Phases 20–23, user decisions 2026-11-09 and 2026-11-23; 0.2.0 starts with Android): a paired phone sends and receives files through a corner of each Mac and PC, while Osdrop is open on the phone; clipboard with phones later.
+- Windows moved to another computer (Phases 24–27, user decision 2026-12-31): a window dragged through the edge is shown and used on the other computer while its app keeps running where it was. Mac to PC first.
 
 ### Out of scope
 - Controlling tablets and phones: iPadOS and Android give apps no way to inject system-wide input. Phones only exchange files (Post-MVP).
-- Screen sharing (Osplay) and control over the internet.
+- Sharing whole screens or extending the desktop (Osplay), and control over the internet.
 
 ---
 
@@ -669,6 +670,69 @@ Phases 1–4 retire the platform risks first. They build production modules, tes
 - Phone to computer: a button in the app. Android and iOS let no app read the clipboard in the background, so it cannot be automatic.
 **Depends on**: Phase 20. Deferred by user decision 2026-11-23: files first.
 
+### Phase 24: A Mac window on the PC
+**Goal**: A window of a Mac app, sent from the menu, opens as a window on the PC and is used from there.
+**Delivers**:
+- Osplay's virtual display, screen capture, H.264 encoder, packetizer, reassembler and Windows decoder copied at one recorded commit, adapted and owned by Osdrop; provenance in `docs/THIRD_PARTY.md`.
+- The Mac's Screen Recording permission: asked for the first time a window is sent, never at the first start.
+- "Send window to" in the Mac menu: the front window moves to a virtual display made for it and returns to its old place and size when it comes back.
+- Protocol: messages that open, resize and close a shared window, and an encrypted video stream with keys of its own. Decoders are fuzzed and fixtures cover them.
+- The PC shows the picture in an ordinary window with the app's name and icon; closing it brings the window back to the Mac.
+- The cursor entering the picture hands the input to the Mac at the matching point of the virtual display, and leaving the picture hands it back to the PC, with the mouse on either computer.
+- The virtual display stays out of the arrangement.
+- The window comes back to the Mac's own screen when the PC disconnects, either computer sleeps or Osdrop quits or crashes.
+- A permission per device for sharing windows, enforced by the receiving `core`.
+**Depends on**: Phases 11, 17
+**Acceptance criteria**:
+- [ ] VS Code and Chrome are used from the PC for 30 minutes: typing, selecting, scrolling, menus and dialogs, with the mouse on the Mac and with the mouse on the PC.
+- [ ] Go/no-go, the user's verdict: coloured code at the user's own font size reads as sharply as on a monitor connected to the Mac.
+- [ ] End-to-end latency measured with Osplay's method, wired and on Wi-Fi, and recorded.
+- [ ] Pulling the network cable and ending Osdrop on either computer never leaves a window on the invisible display, a key held down or the user without a cursor.
+
+### Phase 25: Windows dragged across the edge
+**Goal**: A window dragged by its title bar through a crossing edge continues on the PC, and comes back the same way.
+**Delivers**:
+- A window drag is told apart from a file drag and from any other drag, and its window is identified.
+- Pushing through the edge with the window held carries it across; it opens under the cursor and follows it until the button is released.
+- macOS window tiling at the screen's edge does not take the window on its way out.
+- Dragging the window on the PC back through the edge returns it to the Mac where it is dropped.
+- Resizing on either side resizes the other: the PC's window, the virtual display and the Mac's window stay the same size, within the app's own minimum and maximum.
+- Monitor scales that differ between the computers keep the text sharp.
+**Depends on**: Phase 24
+**Acceptance criteria**:
+- [ ] VS Code, Xcode, Chrome and Finder windows go to the PC and back by dragging alone.
+- [ ] File drags and ordinary window moves near the edge behave as before.
+- [ ] Resizing shows no stretched or stale picture once it ends.
+
+### Phase 26: A PC window on the Mac
+**Goal**: A window of a Windows app is dragged to the Mac and used from there.
+**Delivers**:
+- Osplay's signed Virtual Display Driver bundled with the installer, and its device control moved into `OsdropService` behind the pipe's validated command set.
+- Installing next to Osplay, which uses the same driver, breaks neither; uninstalling one leaves the other working.
+- Osplay's Windows capture and encoder, and its Mac decoder and renderer, copied and adapted.
+- The window moves to the virtual monitor, returns to its place, and is identified and dragged as on the Mac.
+- The Mac shows it in an ordinary window with the app's name and icon.
+- Elevated windows are carried or refused with a reason.
+**Depends on**: Phase 25
+**Acceptance criteria**:
+- [ ] Explorer, Chrome and Visual Studio windows go to the Mac and back by dragging.
+- [ ] With no window shared, Windows has no virtual monitor.
+- [ ] Osplay and Osdrop work on the same PC, installed and uninstalled in either order.
+
+### Phase 27: Every direction and several windows
+**Goal**: Windows move between any two computers of the group, several at a time.
+**Delivers**:
+- Mac to Mac and PC to PC.
+- Several shared windows at once, with a limit held in one constant, to one or several computers.
+- Bandwidth and encoder load are shared: the window in use comes first.
+- The menu lists the shared windows, each with a way to bring it back.
+- Rows in `docs/TESTING.md`, the security model, the user docs, and English and Turkish strings.
+**Depends on**: Phase 26
+**Acceptance criteria**:
+- [ ] Every direction passes on the reference hardware, wired and on Wi-Fi.
+- [ ] Three windows shared at once stay usable, and input and file transfers keep their speed.
+- [ ] A two-hour session shows no memory growth and no latency drift.
+
 ---
 
 ## Implementation Guidelines
@@ -712,4 +776,7 @@ These apply to ALL phases. Claude Code must follow them throughout development.
 - **Keyboard layout mismatch** between computers produces the target layout's characters, as with a plugged-in keyboard. Explained in the UI and README.
 - **TCC changes** (Accessibility, Local Network, Files and Folders) across macOS releases. Onboarding and runtime revocation handling must stay resilient; the signing identity never changes.
 - **Copied Osplay code** can diverge from security fixes made in Osplay. Every security fix in either project is checked against the other; provenance is recorded.
+- **Text in a shared window** may blur: Osplay's H.264 stream carries colour at half resolution (4:2:0). Judged by the user in Phase 24 before anything is built on it; a codec with full colour is the alternative to examine.
+- **`CGVirtualDisplay` is private API** and can change with any macOS release. Isolated behind one protocol as in Osplay, tested on every macOS beta.
+- **A window left on an invisible display** is lost to its user. It is brought back on every exit path, including after a crash; tested in Phase 24.
 - **Two people using two computers** of one group at once: local input always wins; the behaviour is documented.

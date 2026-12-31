@@ -4,8 +4,9 @@
 Osdrop moves one keyboard and mouse across several computers on the same LAN: push the cursor
 through a screen edge and it continues on the neighbouring computer. Files dragged across the edge
 are copied where they are dropped, and the clipboard is shared. Every direction between macOS and
-Windows (Mac ↔ PC, Mac ↔ Mac, PC ↔ PC), up to 8 computers in one arrangement. Not screen sharing
-(that is the sibling project Osplay) and not remote access over the internet. Open source (MIT),
+Windows (Mac ↔ PC, Mac ↔ Mac, PC ↔ PC), up to 8 computers in one arrangement. Windows moved to
+another computer are planned (DEVPLAN Phases 24–27). Not a second monitor (that is the sibling
+project Osplay) and not remote access over the internet. Open source (MIT),
 no backend services.
 
 `DEVPLAN.md` is the authoritative plan: stack, constraints, protocol decisions and phases.
