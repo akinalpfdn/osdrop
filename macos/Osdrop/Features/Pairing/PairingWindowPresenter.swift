@@ -37,6 +37,8 @@ final class PairingWindowPresenter: NSObject, NSWindowDelegate {
         let panel = self.panel ?? makePanel()
         self.panel = panel
         if !panel.isVisible {
+            // SwiftUI sizes the panel only later; centered before that, it would appear off center.
+            panel.setContentSize(panel.contentViewController?.view.fittingSize ?? .zero)
             panel.center()
         }
         panel.orderFrontRegardless()

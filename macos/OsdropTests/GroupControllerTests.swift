@@ -105,9 +105,27 @@ struct GroupControllerTests {
         let window = try #require(presenter.window)
         #expect(!window.hidesOnDeactivate, "the menu closes and Osdrop goes to the background at once")
         #expect(window.styleMask.contains(.nonactivatingPanel))
-        #expect(window.frame.width > 0 && window.frame.height > 0)
         controller.dismissPairing()
         try await waitUntil { presenter.window == nil }
+    }
+
+    @Test("The pairing window appears in the center with its full size, also when it is shown again")
+    func pairingWindowAppearsCentered() async throws {
+        let controller = fixture.start()
+        let presenter = PairingWindowPresenter(controller: controller)
+        for connection: UInt64 in [9, 10] {
+            fixture.mesh.send(
+                .pairingCode(connection: connection, code: 7, peer: GroupFixture.peer(GroupFixture.pc, name: "PC")))
+            try await waitUntil { presenter.window != nil }
+            let window = try #require(presenter.window)
+            let shown = window.frame
+            #expect(shown.width >= Theme.Size.pairingWindowWidth)
+            #expect(window.contentView?.fittingSize == window.contentLayoutRect.size)
+            window.center()
+            #expect(window.frame == shown, "it was centered with the size it has")
+            controller.dismissPairing()
+            try await waitUntil { presenter.window == nil }
+        }
     }
 
     @Test("A computer that asks to pair gets an answer; a refused pairing says why")
