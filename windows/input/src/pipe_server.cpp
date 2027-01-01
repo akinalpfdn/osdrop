@@ -1,15 +1,12 @@
 #include "pipe_server.hpp"
 
+#include <osdrop/sys/pipe_access.hpp>
 #include <osdrop/sys/session.hpp>
-
-#include <sddl.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <exception>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,29 +20,6 @@ using Clock = protocol::InputSession::Clock;
 constexpr DWORD kPipeBufferBytes = 64 * 1024;
 constexpr DWORD kWriteTimeoutMilliseconds = 1000;
 constexpr std::array<const wchar_t*, 2> kClientNames{L"Osdrop.exe", L"OsdropInputTool.exe"};
-
-/// Full access for SYSTEM, read and write for the session's user, nobody else; P blocks
-/// inherited entries.
-std::wstring security_descriptor(const std::wstring& user_sid) {
-    return L"D:P(A;;GA;;;SY)(A;;GRGW;;;" + user_sid + L")";
-}
-
-/// The client's user SID, from an identification-level impersonation.
-std::optional<std::wstring> client_sid(HANDLE pipe) {
-    if (!ImpersonateNamedPipeClient(pipe)) {
-        return std::nullopt;
-    }
-    HANDLE raw = nullptr;
-    const BOOL opened = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &raw);
-    if (!RevertToSelf()) {
-        std::terminate(); // a SYSTEM process must never go on as its client
-    }
-    if (!opened) {
-        return std::nullopt;
-    }
-    const sys::UniqueHandle token(raw);
-    return sys::token_user_sid(token.get());
-}
 
 } // namespace
 
@@ -67,15 +41,12 @@ bool PipeServer::run() {
         return false;
     }
     user_sid_ = *user;
-    PSECURITY_DESCRIPTOR raw_descriptor = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(security_descriptor(user_sid_).c_str(),
-                                                             SDDL_REVISION_1, &raw_descriptor,
-                                                             nullptr) == FALSE) {
+    const auto descriptor = sys::pipe_descriptor(user_sid_);
+    if (!descriptor) {
         log_.error("Cannot build the pipe's security descriptor: " +
                    std::to_string(GetLastError()));
         return false;
     }
-    const std::unique_ptr<void, sys::LocalFreer> descriptor(raw_descriptor);
     SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES),
                                    .lpSecurityDescriptor = descriptor.get(),
                                    .bInheritHandle = FALSE};
@@ -147,7 +118,7 @@ std::optional<PipeServer::Refusal> PipeServer::refusal(HANDLE pipe) {
         return Refusal{.reason = protocol::TurnAway::OtherSession,
                        .who = "a client from another session"};
     }
-    const auto sid = client_sid(pipe);
+    const auto sid = sys::pipe_client_sid(pipe);
     if (!sid) {
         return Refusal{.reason = protocol::TurnAway::NotIdentified,
                        .who = "a client that did not allow identification"};

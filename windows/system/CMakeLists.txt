@@ -1,8 +1,9 @@
 # Win32 pieces shared by OsdropInput, OsdropService, the input tool and the engine: handles, the
-# log file, sessions and their users, and the input pipe's client.
+# log file, sessions and their users, who may use a pipe, and the input pipe's client.
 add_library(osdrop_win_system STATIC
     src/file_log.cpp
     src/input_client.cpp
+    src/pipe_access.cpp
     src/session.cpp)
 add_library(osdrop::win_system ALIAS osdrop_win_system)
 
