@@ -969,3 +969,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** The black second is disturbing (a still picture could be sent first), or the way back looks jerky.
 
 ---
+
+## 2027-01-01 — Osdrop's virtual monitors use the driver's second hardware ID
+**Chosen:** Osdrop creates its Virtual Display Driver devices with the hardware ID `MttVDD`, which the signed INF lists besides `Root\MttVDD`. Osplay's own devices keep `Root\MttVDD`. Before a device starts, Osdrop writes its modes into the shared settings file and keeps the modes it finds there.
+**Alternatives:** Sharing `Root\MttVDD` and changing Osplay to recognise its devices by their `DeviceGroupId`; a renamed copy of the driver; an IddCx driver of Osdrop's own.
+**Why:** Osplay's helper enables, disables and counts every `Root\MttVDD` device, released versions included, so only an ID it does not look for keeps the two apart without an Osplay update. Measured: Windows installs the driver on the device, and a restart of OsplayHelper leaves it running. A renamed or new driver needs a signature of its own.
+**Trade-offs:** Both programs still share one driver package and one settings file. They have to use the same driver version, and removing the driver with Osplay takes it from Osdrop, which has to install it again. If both write the settings at the same moment, a device can start without its mode; the mode has to be checked and the start repeated.
+**Revisit if:** A later driver version drops the second ID, or a session of each at the same time shows a conflict.
+
+---

@@ -38,7 +38,8 @@ on the Mac, step 4 on both.
   `macos/Shared/VideoDecoding`. Read its `docs/ARCHITECTURE.md`, "Virtual Display Driver control surface", first.
 
 ## Open Questions for Step 1
-From Osplay's documentation, not measured:
+From Osplay's documentation. Answered by the measurements of 2027-01-01 below, except a real Osplay session at the
+same time:
 - Every driver device reads one settings file, only when it starts, and Osplay rewrites that file before each session.
   Can Osdrop's modes stay in it, or does each write have to keep the other program's?
 - Osplay's helper disables the driver devices it knows when it starts and when a session ends. Does that include
@@ -55,3 +56,21 @@ From Osplay's documentation, not measured:
 
 ## Decisions Made This Phase
 (append as you go; full entries go to DECISIONS.md)
+- 2027-01-01, measured on the PC (RTX 3080, two monitors, driver 25.7.23 as Osplay installs it) with a tool outside the
+  repository; everything it made was removed again:
+  - The signed INF also matches the hardware ID `MttVDD`. Windows installed the driver on such a device, and Osplay does
+    not see it: it looks for `Root\MttVDD` only. Restarting OsplayHelper left Osdrop's monitor running. Osplay needs no
+    change for this (DECISIONS.md).
+  - The settings file is read when a device starts. Putting Osplay's file back while the monitor ran changed nothing, so
+    each program writes its modes right before it starts a device. Osdrop keeps Osplay's modes in the file.
+  - Mode list: 96 modes work; with 160 the device runs but no monitor arrives (318 the same). The limit between is not
+    known. A monitor starts in a mode Windows remembers (3420x2214), not in the first one, so the mode is always set.
+  - A living monitor takes any listed size in 150 to 290 ms, odd ones such as 1237x811 too. A size that is not listed
+    needs a start of the device: gone after 0.2 s, there again after 0.3 s. A new device took 0.6 s (3.7 s the first time).
+  - Position: exact off the two left corners of the primary monitor, with another size too. Off the right corners, next to
+    the second monitor, Windows moved it to share an edge. The place has to be read back and another corner tried.
+  - Off the top left corner the cursor did not enter it, pushed diagonally and along both edges (injected movement).
+  - Disabling a device 0.3 s after its monitor came was refused once: `dwm.exe` still held it, the call took 5.4 s and the
+    monitor stayed. The next try worked. Removal needs retries and has to report a monitor that stays.
+- Left in step 1: a real Osplay session while Osdrop's monitor runs, and uninstalling Osplay, whose "remove the driver"
+  deletes the package and the settings file for every program. Osdrop has to add its own copy of the package again.
