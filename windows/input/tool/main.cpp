@@ -4,7 +4,10 @@
 //   OsdropInputTool.exe capture [s]      capture this PC's input for up to s seconds (1-60,
 //                                        default 10; Esc or Ctrl+Alt+Win+Esc ends it), then play
 //                                        it back here at the same pace
+//   OsdropInputTool.exe monitor w h [s]  have OsdropService start a virtual monitor of w x h
+//                                        pixels for s seconds (1-60, default 10)
 #include <osdrop/sys/input_client.hpp>
+#include <osdrop/sys/monitor_client.hpp>
 #include <osdrop/win/input_protocol.hpp>
 
 #include <windows.h>
@@ -252,21 +255,53 @@ int capture(int seconds) {
     return 0;
 }
 
+int monitor(int width, int height, int seconds) {
+    namespace monitors = osdrop::win::monitor;
+    const auto client = osdrop::sys::MonitorClient::connect();
+    if (!client) {
+        std::cerr << "Cannot reach OsdropService's monitor pipe (error " << GetLastError()
+                  << "). Is the service running, and Osdrop closed?\n";
+        return 1;
+    }
+    const auto asked = [&client](const monitors::Request& request) {
+        const Clock::time_point began = Clock::now();
+        const auto reply = client->ask(request);
+        const auto took =
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count();
+        if (reply) {
+            std::cout << "Result " << static_cast<int>(reply->result) << " after " << took << " ms "
+                      << reply->device << '\n';
+        } else {
+            std::cerr << "OsdropService closed the pipe; its log says why.\n";
+        }
+        return reply;
+    };
+    const auto started = asked(monitors::Start{.width = static_cast<std::uint16_t>(width),
+                                               .height = static_cast<std::uint16_t>(height)});
+    if (!started || started->result != monitors::Result::Ok) {
+        return 1;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(seconds));
+    const auto stopped = asked(monitors::Stop{.monitor = started->monitor});
+    return stopped && stopped->result == monitors::Result::Ok ? 0 : 1;
+}
+
 int usage() {
     std::cerr << "Usage: OsdropInputTool.exe stats\n"
-                 "       OsdropInputTool.exe capture [seconds 1-60, default 10]\n";
+                 "       OsdropInputTool.exe capture [seconds 1-60, default 10]\n"
+                 "       OsdropInputTool.exe monitor <width> <height> [seconds 1-60, default 10]\n";
     return 2;
 }
 
-std::optional<int> seconds_of(std::wstring_view text) {
+std::optional<int> number_of(std::wstring_view text, int least, int most) {
     std::string narrow;
     for (const wchar_t c : text) {
         narrow.push_back(static_cast<char>(c));
     }
     int value = 0;
     const auto [end, error] = std::from_chars(narrow.data(), narrow.data() + narrow.size(), value);
-    if (error != std::errc() || end != narrow.data() + narrow.size() || value < 1 ||
-        value > kMaxSeconds) {
+    if (error != std::errc() || end != narrow.data() + narrow.size() || value < least ||
+        value > most) {
         return std::nullopt;
     }
     return value;
@@ -283,8 +318,15 @@ int wmain(int argc, wchar_t* argv[]) {
         return stats();
     }
     if (command == L"capture" && argc <= 3) {
-        const auto seconds = argc == 3 ? seconds_of(argv[2]) : std::optional(10);
+        const auto seconds = argc == 3 ? number_of(argv[2], 1, kMaxSeconds) : std::optional(10);
         return seconds ? capture(*seconds) : usage();
+    }
+    if (command == L"monitor" && (argc == 4 || argc == 5)) {
+        namespace monitors = osdrop::win::monitor;
+        const auto width = number_of(argv[2], monitors::kMinWidth, monitors::kMaxPixels);
+        const auto height = number_of(argv[3], monitors::kMinHeight, monitors::kMaxPixels);
+        const auto seconds = argc == 5 ? number_of(argv[4], 1, kMaxSeconds) : std::optional(10);
+        return width && height && seconds ? monitor(*width, *height, *seconds) : usage();
     }
     return usage();
 }

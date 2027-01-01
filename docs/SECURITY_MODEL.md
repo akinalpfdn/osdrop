@@ -99,7 +99,7 @@ Capturing and injecting input over elevated windows (Task Manager, administrator
 installers) needs a process above their integrity level. `uiAccess` would do it from the user's
 own process but needs an Authenticode-signed binary, which the project does not have, so:
 
-- **Privilege split.** `OsdropService` (LocalSystem) does only one thing: it starts `OsdropInput`
+- **Privilege split.** `OsdropService` (LocalSystem) starts virtual monitors (below) and `OsdropInput`
   in the active console session with its own SYSTEM token on `winsta0\default`, and moves it when
   the session changes. `OsdropInput` hooks, hides the cursor and injects, nothing else: it parses
   no network data, reads no files the user controls and links no networking code.
@@ -130,6 +130,18 @@ own process but needs an Authenticode-signed binary, which the project does not 
   and drop the SYSTEM process altogether.
 - **Logging.** `%ProgramData%\Osdrop\logs\input.log` and `service.log` record starts, stops,
   refused clients and refused requests, never keys or positions.
+
+## Windows virtual monitors
+
+Adding and removing a monitor needs administrator rights, so `OsdropService` does it for the engine.
+
+- Its pipe admits the same clients as the input pipe: SYSTEM and the console's user by ACL, then
+  only `Osdrop.exe` or `OsdropInputTool.exe` from the service's own folder in the console's session.
+  The client checks that the server runs in session 0, where only services run.
+- It takes two requests, a size and a monitor's number, both checked against fixed limits. No path,
+  name or text comes from the client.
+- The driver's settings file can be in a folder every user may write to. The service refuses links
+  and anything but a small ordinary file, and writes the file anew from values it has checked.
 
 ## Non-goals
 

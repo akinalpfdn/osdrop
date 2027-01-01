@@ -26,7 +26,7 @@ Event tap / hooks ─► capture ─► core: crossing engine ─┬─UDP motio
 | `macos/` | Swift menu bar app (generated with XcodeGen from `macos/project.yml`) and `CoreBridge` |
 | `windows/engine/` | Native engine DLL (`OsdropEngine.dll`) used by the shell |
 | `windows/input/` | `OsdropInput.exe`: input capture and injection as SYSTEM in the user's session, and `OsdropInputTool.exe` for developers |
-| `windows/service/` | `OsdropService`: keeps `OsdropInput` running in the active session |
+| `windows/service/` | `OsdropService`: keeps `OsdropInput` running in the active session and adds virtual monitors |
 | `windows/system/` | Win32 pieces shared by the engine, the input process, the service and the tool |
 | `windows/shared/` | Windows-header-free libraries, built and tested on every host |
 | `windows/app/` | WPF shell (`Osdrop.App`) and its strings (`Osdrop.Localization`) |
@@ -610,8 +610,8 @@ windows needs a process above their integrity level, so input runs in a SYSTEM p
 user's session, apart from the engine (security reasoning: `SECURITY_MODEL.md`, "Windows input
 process").
 
-- **OsdropService** (`windows/service`). A LocalSystem service whose only job is to keep
-  `OsdropInput` running in the active console session: started there with the service's own token
+- **OsdropService** (`windows/service`). A LocalSystem service that adds virtual monitors
+  ("Virtual monitors", below) and, its first job, keeps `OsdropInput` running in the active console session: started there with the service's own token
   (its session changed) on `winsta0\default`, moved on log on, log off and fast user switching,
   asked to quit through `Global\com.akinalpfdn.osdrop.input.stop.<session>` before it is ended,
   restarted at once after a run of a minute or more and with pauses from 0.5 to 30 s while it keeps
@@ -662,6 +662,20 @@ process").
   ends or the client goes (a held drag's button only when the client goes), and a capture without a Heartbeat for a second ends here. Absolute
   moves use SendInput's 0-65535 scale over the virtual desktop, rounded so every pixel is reached
   exactly (`absolute`).
+- **Virtual monitors** (`windows/service`, rules in `windows/shared/monitor_keeper`; Phase 26, the
+  engine does not use them yet). A window that another computer shows lives on a monitor of the
+  signed Virtual Display Driver. Osdrop's devices (`ROOT\OSDROPDISPLAY\nnnn`, at most 5) carry the
+  driver's second hardware ID, `MttVDD`, which Osplay does not look for, and each has a driver host
+  process of its own. They are added when first needed and disabled while unused, so Windows has no
+  virtual monitor then. Every device of the driver reads one settings file, only when it starts:
+  the service puts its mode first, keeps the modes and the GPU name it finds (`driver_settings`,
+  at most 96 modes), starts the device and puts the file back, unless Osplay wrote it meanwhile.
+  The pipe is `\\.\pipe\com.akinalpfdn.osdrop.monitors`, framed like the input pipe with the magic
+  `ODPM` and version 1: Start (width 640-8192, height 480-8192, u16) and Stop (monitor u8), each
+  with one Reply (result u8, monitor u8, the device's instance ID with a u8 length). A monitor goes
+  when its client disconnects, another user comes to the console or the service stops, and those a
+  crash left go when it starts. Windows can refuse to let a monitor go, above all one that just
+  came; the service then tries again every second. `OsdropInputTool monitor` starts one by hand.
 - **Engine** (`windows/engine/src/input`). `InputBridge` connects to the pipe (again every 2 s
   while it cannot, and after a TurnedAway from 2 s doubling up to 30 s, or at once when the shell
   repaired the service) and tells core this PC cannot be controlled while it is unreachable or

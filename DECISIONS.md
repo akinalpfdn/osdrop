@@ -978,3 +978,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** A later driver version drops the second ID, or a session of each at the same time shows a conflict.
 
 ---
+
+## 2027-01-01 — OsdropService controls the virtual monitors through a pipe of its own
+**Chosen:** `OsdropService` starts and stops the driver's devices for one client over `\\.\pipe\com.akinalpfdn.osdrop.monitors`. A monitor lives as long as the client's connection. Each start names one exact size; another size means a second monitor, to which the window moves before the first one goes. The settings file is changed only while a device starts and then put back. The device control is adapted from Osplay's helper at commit `a0dba1ad486dbf2fa960b6812551500795c9023a`.
+**Alternatives:** More commands on the input pipe, carried out by OsdropInput; a list of common sizes per monitor, switched while it runs; leaving Osdrop's modes in the settings file.
+**Why:** A slow or failed device change must not hold up the mouse and keyboard, and OsdropInput stays small. Only a start offers a size nobody listed, and with two monitors the window is never without one. A file that is put back leaves Osplay with exactly what it wrote.
+**Trade-offs:** Resizing takes about as long as starting a device (0.3 s measured), and for a moment there are two monitors.
+**Revisit if:** Resizing feels slow; switching between listed sizes took 0.15 to 0.3 s without a start.
+
+---

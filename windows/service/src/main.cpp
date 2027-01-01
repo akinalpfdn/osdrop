@@ -1,9 +1,9 @@
 // OsdropService: LocalSystem service that keeps OsdropInput running in the active console
-// session (DEVPLAN Phase 3).
+// session (DEVPLAN Phase 3) and adds virtual monitors for shared windows (Phase 26).
 //   OsdropService.exe --install     register the auto-start service, or point an existing one at
 //                                   this executable, and start it (administrator)
 //   OsdropService.exe --stop        stop the service so an upgrade can replace its files
-//   OsdropService.exe --uninstall   stop and remove the service
+//   OsdropService.exe --uninstall   stop and remove the service and its virtual monitor devices
 //   OsdropService.exe               entry point used by the Service Control Manager
 #include "installer.hpp"
 #include "service_host.hpp"

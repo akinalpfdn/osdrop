@@ -72,5 +72,11 @@ same time:
   - Off the top left corner the cursor did not enter it, pushed diagonally and along both edges (injected movement).
   - Disabling a device 0.3 s after its monitor came was refused once: `dwm.exe` still held it, the call took 5.4 s and the
     monitor stayed. The next try worked. Removal needs retries and has to report a monitor that stays.
+- 2027-01-01: `OsdropService` starts and stops the monitors (pipe, rules, settings file, devices; DECISIONS.md). Unit
+  tests cover the rules with fakes. Run on this PC with `OsdropInputTool monitor`, the service installed: the first start,
+  which adds the device, answered after 1.1 s and the later ones after 0.1 s, with the monitor there 0.4 to 0.5 s after the
+  tool started; stopping took 0.2 s, and 0.5 s one second after the monitor came. Killing the client took the monitor away
+  within 0.2 s. Osplay's settings file and its devices were unchanged. Not checked yet: that the monitor takes the size
+  asked for, which the engine will set.
 - Left in step 1: a real Osplay session while Osdrop's monitor runs, and uninstalling Osplay, whose "remove the driver"
   deletes the package and the settings file for every program. Osdrop has to add its own copy of the package again.

@@ -1,6 +1,7 @@
 #include "installer.hpp"
 
 #include "service_constants.hpp"
+#include "vdd_devices.hpp"
 
 #include <osdrop/sys/session.hpp>
 
@@ -118,6 +119,10 @@ int uninstall_service() {
     stop_and_wait(service.get());
     if (DeleteService(service.get()) == FALSE) {
         return fail("DeleteService");
+    }
+    // The driver stays: Osplay may use it.
+    if (!remove_vdd_devices()) {
+        std::cerr << "A virtual monitor device could not be removed.\n";
     }
     std::cout << "OsdropService stopped and removed.\n";
     return 0;

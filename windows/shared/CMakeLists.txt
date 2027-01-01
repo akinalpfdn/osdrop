@@ -7,6 +7,7 @@ add_library(osdrop_win_shared STATIC
     src/clipboard_text.cpp
     src/corners.cpp
     src/drag_files.cpp
+    src/driver_settings.cpp
     src/forwarder.cpp
     src/group_engine.cpp
     src/hook_timings.cpp
@@ -14,6 +15,8 @@ add_library(osdrop_win_shared STATIC
     src/input_protocol.cpp
     src/input_session.cpp
     src/key_codes.cpp
+    src/monitor_keeper.cpp
+    src/monitor_protocol.cpp
     src/network_drag.cpp
     src/product_names.cpp
     src/refusal_tally.cpp
@@ -40,6 +43,7 @@ if(OSDROP_CORE_BUILD_TESTS)
         tests/corners_test.cpp
         tests/cursor_reload_test.cpp
         tests/drag_files_test.cpp
+        tests/driver_settings_test.cpp
         tests/forwarder_test.cpp
         tests/group_engine_test.cpp
         tests/injection_test.cpp
@@ -47,6 +51,8 @@ if(OSDROP_CORE_BUILD_TESTS)
         tests/input_protocol_test.cpp
         tests/input_session_test.cpp
         tests/key_codes_test.cpp
+        tests/monitor_keeper_test.cpp
+        tests/monitor_protocol_test.cpp
         tests/network_drag_test.cpp
         tests/product_names_test.cpp
         tests/refusal_tally_test.cpp
