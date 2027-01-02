@@ -238,6 +238,8 @@ actor CoreMesh: MeshDriving {
         try mesh.setWindowCursor(id, kind)
     }
 
+    func setWindowIcon(_ id: UInt32, png: Data) throws(CoreError) { try mesh.setWindowIcon(id, png: png) }
+
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) throws(CoreError) {
         try mesh.closeWindow(id, reason)
     }
@@ -265,6 +267,10 @@ actor CoreMesh: MeshDriving {
 
     private func askForKeyframe(_ window: ShownWindowID) {
         reportShown { () throws(CoreError) in try mesh.requestWindowKeyframe(window) }
+    }
+
+    nonisolated func windowDragStarted(_ window: ShownWindowID) {
+        reportShown { () throws(CoreError) in try mesh.windowDragStarted(window) }
     }
 
     nonisolated func setWindowPresence(_ window: ShownWindowID, _ presence: WindowPresence) {

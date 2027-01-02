@@ -15,7 +15,8 @@ public struct ShownWindowID: Hashable, Sendable {
 /// What happens to the windows other members show here. Their frames come through
 /// `Mesh.windowFrames`.
 public enum ShownWindowEvent: Sendable, Equatable {
-    case opened(ShownWindowID, WindowLook, appName: String)
+    /// `grab`: the user dragged it here and holds it, in thousandths of its width from the left.
+    case opened(ShownWindowID, WindowLook, appName: String, grab: Int?)
     /// Its size, scale or title changed, or this answers a size asked for and nothing did.
     case updated(ShownWindowID, WindowLook)
     /// Its owner ended it, or is gone. Not sent for `returnWindow`.
@@ -24,6 +25,12 @@ public enum ShownWindowEvent: Sendable, Equatable {
     /// The app's icon: a PNG image from another computer, of at most 256 pixels a side by its own
     /// account.
     case icon(ShownWindowID, Data)
+    /// The cursor carried the window that `windowDragStarted` reported back to its owner: end its
+    /// move, which includes releasing the left button, and return it as dragged.
+    case taken(ShownWindowID)
+    /// The cursor came here with a window that is on its way, its button still down (true); the
+    /// button went up or the cursor left again (false).
+    case held(Bool)
 }
 
 /// Why this computer gives a shown window back.
@@ -31,12 +38,19 @@ public enum ShownWindowReturn: Sendable, Equatable {
     case closedByUser
     /// It cannot show the picture.
     case failed
+    /// The user dragged it back, holding it at `grab` thousandths of its width from the left.
+    case dragged(grab: Int)
 
     var raw: osdrop_window_return_reason {
         switch self {
         case .closedByUser: OSDROP_WINDOW_CLOSED_BY_USER
         case .failed: OSDROP_WINDOW_RETURN_FAILED
+        case .dragged: OSDROP_WINDOW_DRAGGED
         }
+    }
+
+    var grab: UInt16 {
+        if case .dragged(let grab) = self { UInt16(clamping: min(grab, 1_000)) } else { 0 }
     }
 }
 
@@ -123,7 +137,13 @@ extension Mesh {
     /// Gives a shown window back to its owner; `.notFound` when it ended already.
     public func returnWindow(_ window: ShownWindowID, _ reason: ShownWindowReturn) throws(CoreError) {
         windowFrames.ended(window)
-        try check(withHandle { osdrop_mesh_return_window($0, window.owner.bytes, window.id, reason.raw, 0) })
+        try check(withHandle { osdrop_mesh_return_window($0, window.owner.bytes, window.id, reason.raw, reason.grab) })
+    }
+
+    /// The held left button moves a shown window: `.taken` says when the cursor carried it back to
+    /// its owner. `windowDragStopped` ends this as for a window of this computer.
+    public func windowDragStarted(_ window: ShownWindowID) throws(CoreError) {
+        try check(withHandle { osdrop_mesh_window_drag_started($0, window.owner.bytes, window.id) })
     }
 
     /// The decoder lost its place: no frame is delivered until the keyframe this asks for.

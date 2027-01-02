@@ -74,7 +74,7 @@ extension WindowServices {
                     cursorLocation: { CGEventInjector.currentCursorLocation() })
             }, makeCursorKinds: { SystemCursorKinds() },
             drags: WindowDragServices(
-                makeWatcher: { WindowServerDragWatcher() },
+                makeWatcher: { WindowServerDragWatcher(.otherApps) },
                 cursorLocation: { CGEventInjector.currentCursorLocation() }))
     }
 }
@@ -83,7 +83,11 @@ extension ShownWindowServices {
     static func system() -> ShownWindowServices {
         ShownWindowServices(
             makeWindow: { look, appName, link in PictureWindow(look, appName: appName, link: link) },
-            decoders: VideoToolboxDecoderFactory(), makeDock: { AppDock() })
+            decoders: VideoToolboxDecoderFactory(), makeDock: { AppDock() },
+            drags: ShownWindowDragServices(
+                makeWatcher: { WindowServerDragWatcher(.own) },
+                cursorLocation: { CGEventInjector.currentCursorLocation() },
+                displays: { CGScreenDescriber.userDisplays().map { CGDisplayBounds($0) } }))
     }
 }
 

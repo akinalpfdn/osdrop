@@ -1,5 +1,5 @@
+import AppKit
 import CoreBridge
-import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -13,6 +13,7 @@ final class FakeWindow: AppWindow {
 
     var title = "main.swift"
     let appName = "Editor"
+    var appIcon: NSImage?
     var frame: CGRect? = FakeWindow.original
     var isFullScreen = false
     var refusesToMove = false
@@ -181,6 +182,7 @@ final class FakeWindowMesh: WindowDriving, @unchecked Sendable {
         case dragStopped
         case update(UInt32, WindowLook)
         case close(UInt32, WindowCloseReason)
+        case icon(UInt32, Data)
     }
 
     let windowEvents: AsyncStream<WindowEvent>
@@ -227,6 +229,9 @@ final class FakeWindowMesh: WindowDriving, @unchecked Sendable {
     }
     func updateWindow(_ id: UInt32, _ look: WindowLook) async throws(CoreError) {
         lock.withLock { recorded.append(.update(id, look)) }
+    }
+    func setWindowIcon(_ id: UInt32, png: Data) async throws(CoreError) {
+        lock.withLock { recorded.append(.icon(id, png)) }
     }
     func sendWindowFrame(_ id: UInt32, _ frame: WindowFrame) { lock.withLock { sent.append((id, frame)) } }
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) async throws(CoreError) {

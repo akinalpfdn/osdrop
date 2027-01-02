@@ -1,5 +1,5 @@
+import AppKit
 import CoreBridge
-import CoreGraphics
 import CoreMedia
 import Foundation
 import Testing
@@ -62,6 +62,42 @@ struct WindowSharingTests {
         controller.handle(.keyframeNeeded(1))
         try await waitUntil { mesh.frames.count == 2 }
         #expect(mesh.frames[1].frame.isKeyframe, "a still window is encoded again")
+    }
+
+    @Test("The app's icon follows the window, as an image the other computer takes")
+    func sendsTheIcon() async throws {
+        let controller = makeController()
+        let drawn = NSImage(size: CGSize(width: 512, height: 512), flipped: false) { area in
+            NSColor.systemBlue.setFill()
+            area.fill()
+            return true
+        }
+        finder.window?.appIcon = drawn
+        await controller.send(to: pc)
+        try await waitUntil { mesh.calls.contains { if case .icon = $0 { true } else { false } } }
+        let sent = mesh.calls.compactMap { if case .icon(1, let png) = $0 { png } else { nil } }
+        let png = try #require(sent.first)
+        #expect(png.count <= Tunables.Windows.iconBytes)
+        #expect(AppIconImage.image(png)?.size == CGSize(width: 128, height: 128))
+    }
+
+    @Test("An icon full of detail is sent smaller")
+    func shrinksTheIcon() throws {
+        var seed: UInt64 = 1
+        let bitmap = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 128, pixelsHigh: 128, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let pixels = try #require(bitmap.bitmapData)
+        for index in 0..<bitmap.bytesPerRow * 128 {  // noise, which PNG cannot make smaller
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            pixels[index] = index % 4 == 3 ? 255 : UInt8(truncatingIfNeeded: seed >> 33)
+        }
+        let noise = NSImage(size: CGSize(width: 128, height: 128))
+        noise.addRepresentation(bitmap)
+        let png = try #require(AppIconImage.png(noise))
+        #expect(png.count <= Tunables.Windows.iconBytes)
+        #expect(AppIconImage.image(png)?.size.width == 64)
     }
 
     @Test("Bringing a window back restores its place before its display goes")

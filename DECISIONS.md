@@ -1057,3 +1057,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Why:** ⌘Q means "close this app", and the app the user sees is the window. Quitting Osdrop would end every connection. ⌘W, ⌘H and ⌘M have meanings of their own in the other computer's apps.
 **Trade-offs:** An app that uses Ctrl+Q does not get it from a Mac. The window is minimised with its button only.
 **Revisit if:** Users miss the Mac's own window shortcuts.
+
+---
+
+## 2027-01-02 — A PC window dragged to the Mac follows the cursor without a press
+**Chosen:** The window opens with its title bar under the cursor and Osdrop moves it until the button goes up, as it does with a Mac window that comes back.
+**Alternatives:** Pressing the left button on its title bar, as the PC does, so that macOS moves it.
+**Why:** One way of holding a window on the Mac instead of two, and the one that is in use. No press can land on a title bar button, and a window let go before it came needs no release.
+**Trade-offs:** macOS does not offer to tile the window during that first drag, only when it is moved again.
+**Revisit if:** Users expect to tile a window while it arrives.

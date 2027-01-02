@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 
 /// What happened to a window of another app while Osdrop follows it.
 enum AppWindowChange: Sendable, Equatable {
@@ -12,6 +12,7 @@ enum AppWindowChange: Sendable, Equatable {
 protocol AppWindow: AnyObject {
     var title: String { get }
     var appName: String { get }
+    var appIcon: NSImage? { get }
     /// Nil once the window is gone or its app does not answer.
     var frame: CGRect? { get }
     var isFullScreen: Bool { get }

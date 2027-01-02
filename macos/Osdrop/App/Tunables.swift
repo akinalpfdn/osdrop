@@ -174,6 +174,10 @@ enum Tunables {
         static let titleBarGrab = 14.0
         /// How often a window dragged back follows the cursor.
         static let followInterval: Duration = .milliseconds(16)
+        /// An app's icon goes to the other computer as large as fits, in pixels and bytes (the
+        /// protocol's limit).
+        static let iconSides = [128, 64, 32]
+        static let iconBytes = 32_768
     }
 
     /// Windows of other computers shown on this Mac (DEVPLAN Phase 26).

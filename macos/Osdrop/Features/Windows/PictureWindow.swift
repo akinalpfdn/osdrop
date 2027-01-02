@@ -19,12 +19,18 @@ struct PictureWindowLink {
 @MainActor
 protocol PictureWindowing: AnyObject {
     nonisolated var sink: any FrameSink { get }
+    /// The window server's number for it.
+    var number: CGWindowID { get }
     /// Shows it in front, without taking the keyboard from the app the user works in.
     func show()
     /// Brings it up and gives it the keyboard.
     func activate()
     func setLook(_ look: WindowLook)
     func setCursor(_ kind: WindowCursorKind)
+    /// Puts its title bar under the cursor, in global display points, held at `grab` of its width.
+    func hold(at cursor: CGPoint, grab: CGFloat)
+    /// Nothing of it is seen any more, though macOS may still move it.
+    func vanish()
     func close()
 }
 
@@ -101,6 +107,18 @@ final class PictureWindow: NSObject, PictureWindowing, NSWindowDelegate {
 
     func setCursor(_ kind: WindowCursorKind) {
         content.cursor = kind.cursor
+    }
+
+    var number: CGWindowID { CGWindowID(clamping: window.windowNumber) }
+
+    func hold(at cursor: CGPoint, grab: CGFloat) {
+        guard let primary = NSScreen.screens.first else { return }
+        let corner = HeldWindow.origin(under: cursor, width: window.frame.width, grab: grab)
+        window.setFrameTopLeftPoint(CGPoint(x: corner.x, y: primary.frame.height - corner.y))
+    }
+
+    func vanish() {
+        window.alphaValue = 0
     }
 
     func close() {

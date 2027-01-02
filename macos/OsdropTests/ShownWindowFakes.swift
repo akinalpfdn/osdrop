@@ -10,6 +10,7 @@ protocol ShowingNoWindows: ShownWindowDriving {}
 extension ShowingNoWindows {
     var shownWindowEvents: AsyncStream<ShownWindowEvent> { AsyncStream { _ in } }
     var windowFrames: WindowFrameFeed { WindowFrameFeed() }
+    func windowDragStarted(_ window: ShownWindowID) {}
     func returnWindow(_ window: ShownWindowID, _ reason: ShownWindowReturn) {}
     func requestWindowKeyframe(_ window: ShownWindowID) {}
     func setWindowPresence(_ window: ShownWindowID, _ presence: WindowPresence) {}
@@ -25,6 +26,8 @@ final class FakeShownMesh: ShownWindowDriving, @unchecked Sendable {
         case presence(ShownWindowID, WindowPresence)
         case input(ShownWindowID, ControlInput)
         case resize(ShownWindowID, width: Int, height: Int)
+        case dragStarted(ShownWindowID)
+        case dragStopped
     }
 
     let shownWindowEvents = AsyncStream<ShownWindowEvent> { _ in }
@@ -33,6 +36,8 @@ final class FakeShownMesh: ShownWindowDriving, @unchecked Sendable {
     var calls: [Call] { recorded.withLock { $0 } }
     private func record(_ call: Call) { recorded.withLock { $0.append(call) } }
 
+    func windowDragStarted(_ window: ShownWindowID) { record(.dragStarted(window)) }
+    func windowDragStopped() { record(.dragStopped) }
     func returnWindow(_ window: ShownWindowID, _ reason: ShownWindowReturn) { record(.giveBack(window, reason)) }
     func requestWindowKeyframe(_ window: ShownWindowID) { record(.keyframe(window)) }
     func setWindowPresence(_ window: ShownWindowID, _ presence: WindowPresence) { record(.presence(window, presence)) }
@@ -60,8 +65,14 @@ final class FakePictureWindow: PictureWindowing {
     private(set) var cursor: WindowCursorKind?
     private(set) var isShown = false
     private(set) var activations = 0
+    private(set) var isVanished = false
+    /// Where its title bar was put, and how it is held.
+    private(set) var holds: [CGPoint] = []
+    private(set) var grab: CGFloat?
+    let number: CGWindowID
 
-    init(_ look: WindowLook, appName: String, link: PictureWindowLink) {
+    init(_ look: WindowLook, appName: String, link: PictureWindowLink, number: CGWindowID) {
+        self.number = number
         self.look = look
         self.appName = appName
         self.link = link
@@ -71,6 +82,11 @@ final class FakePictureWindow: PictureWindowing {
     func activate() { activations += 1 }
     func setLook(_ look: WindowLook) { self.look = look }
     func setCursor(_ kind: WindowCursorKind) { cursor = kind }
+    func hold(at cursor: CGPoint, grab: CGFloat) {
+        holds.append(cursor)
+        self.grab = grab
+    }
+    func vanish() { isVanished = true }
     func close() { isShown = false }
 }
 
@@ -114,7 +130,7 @@ final class FakeDock: DockPresenting {
 final class FakePictureWindows {
     private(set) var all: [FakePictureWindow] = []
     func make(_ look: WindowLook, _ appName: String, _ link: PictureWindowLink) -> any PictureWindowing {
-        let window = FakePictureWindow(look, appName: appName, link: link)
+        let window = FakePictureWindow(look, appName: appName, link: link, number: CGWindowID(50 + all.count))
         all.append(window)
         return window
     }
@@ -123,9 +139,13 @@ final class FakePictureWindows {
 extension ShownWindowServices {
     @MainActor
     static func fake(
-        windows: FakePictureWindows = FakePictureWindows(), dock: FakeDock = FakeDock()
+        windows: FakePictureWindows = FakePictureWindows(), dock: FakeDock = FakeDock(),
+        drags: FakeDragWatcher = FakeDragWatcher(), cursor: @escaping @MainActor @Sendable () -> CGPoint = { .zero }
     ) -> ShownWindowServices {
         ShownWindowServices(
-            makeWindow: { windows.make($0, $1, $2) }, decoders: FakeDecoders(), makeDock: { dock })
+            makeWindow: { windows.make($0, $1, $2) }, decoders: FakeDecoders(), makeDock: { dock },
+            drags: ShownWindowDragServices(
+                makeWatcher: { drags }, cursorLocation: cursor,
+                displays: { [CGRect(x: 0, y: 0, width: 1470, height: 956)] }))
     }
 }

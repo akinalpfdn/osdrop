@@ -120,6 +120,17 @@ extension Mesh {
         try check(withHandle { osdrop_mesh_set_window_cursor($0, id, osdrop_cursor_kind(UInt32(kind.rawValue))) })
     }
 
+    /// The icon of a shared window's app, once after sharing it: a PNG image of at most 32768 bytes
+    /// and 256 pixels a side, otherwise `.valueOutOfRange`.
+    public func setWindowIcon(_ id: UInt32, png: Data) throws(CoreError) {
+        try check(
+            png.withUnsafeBytes { bytes in
+                withHandle {
+                    osdrop_mesh_set_window_icon($0, id, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                }
+            })
+    }
+
     /// Shows a window of this computer on the connected member `device`: the window's ID.
     /// `.unsupportedVersion` when its Osdrop is too old, `.notPermitted` when it does not take this
     /// computer's windows, `.peerBusy` when this computer shares as many as it can. `grab`: where

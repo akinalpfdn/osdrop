@@ -19,13 +19,13 @@ struct ShownWindowsControllerTests {
     private let controller: ShownWindowsController
 
     init() {
-        controller = ShownWindowsController(mesh: mesh, services: .fake(windows: windows, dock: dock))
+        controller = ShownWindowsController(mesh: mesh, services: .fake(windows: windows, dock: dock)) { _ in }
     }
 
     /// As core does it: the feed knows the window before the app hears of it.
     private func open(_ id: ShownWindowID) throws -> FakePictureWindow {
         mesh.windowFrames.opened(id)
-        controller.handle(.opened(id, Self.look, appName: "Notepad"))
+        controller.handle(.opened(id, Self.look, appName: "Notepad", grab: nil))
         return try #require(windows.all.last)
     }
 
@@ -69,7 +69,7 @@ struct ShownWindowsControllerTests {
     func asksForAMissedKeyframe() throws {
         mesh.windowFrames.opened(Self.first)
         mesh.windowFrames.deliver(frame(1), of: Self.first)
-        controller.handle(.opened(Self.first, Self.look, appName: "Notepad"))
+        controller.handle(.opened(Self.first, Self.look, appName: "Notepad", grab: nil))
         #expect(mesh.calls == [.keyframe(Self.first)])
     }
 

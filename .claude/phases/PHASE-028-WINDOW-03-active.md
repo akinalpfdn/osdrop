@@ -12,8 +12,9 @@ A window of a Windows app is dragged to the Mac and used from there.
 - [x] Osplay's Windows capture and encoder, and its Mac decoder and renderer, copied and adapted.
 - [ ] The window moves to the virtual monitor, returns to its place, and is identified and dragged as on the Mac.
 - [ ] The Mac shows it in an ordinary window with the app's name and icon.
+- [x] The Mac sends its apps' icons, and shows the one that comes.
 - [ ] The PC sends the app's icon (`osdrop_mesh_set_window_icon`, once after sharing) and shows the icon of a Mac window
-  in its own window (`window_icon` callback, `WindowPresenter`); the Mac sends its apps' icons.
+  in its own window (`window_icon` callback, `WindowPresenter`).
 - [ ] Elevated windows are carried or refused with a reason.
 
 ## Order of Work
@@ -181,3 +182,17 @@ From Osplay's documentation. Answered by the measurements of 2027-01-01 below:
   fine: resizing one of two windows (cursor and second monitor of the PC), and a maximised window keeping its normal size.
 - Left of step 3, not tried or not reported: input while the PC's own mouse is captured, edge crossings beside a shared
   window, UAC and the lock screen, an elevated window, Explorer and Visual Studio; the app's icon (the PC's part).
+- 2027-01-02, step 4, the Mac's part: a PC window that is dragged here opens under the cursor and follows it, and goes back
+  when the user moves it over the edge (`ShownWindowDrags`; DECISIONS.md). Unit tests with fakes, and the C API between
+  two real meshes. Not tried on the screen or with a PC. Mac windows are now sent with their app's icon.
+- Left for the PC in step 4, all with what core already has:
+  1. Notice that the user moves a window of the PC by its title bar (not resizes it, and not one of Osdrop's) and tell core:
+     `osdrop_mesh_window_drag_started(mesh, NULL, 0)`, then `_stopped`. Only while a member shows windows.
+  2. `window_taken` with `window_id` 0 is such a window: end its move and release the button away from the edge, so Windows
+     does not snap it, then `osdrop_mesh_share_window` with `grab`. It has to open on the Mac before its monitor is ready,
+     with the size it had before the drag. `GroupEngine` takes every `window_taken` for a shown window so far.
+  3. `window_returned` with reason `DRAGGED`: the window goes back at its old size with its title bar under the cursor, held
+     at `grab`, and follows it while `window_held` is 1. From then on it can leave again.
+  4. If the Mac refuses the cursor (locked), the window that was sent comes back.
+  5. The icons, both ways (Tasks).
+- The PC needs its new build before a Mac window is sent to it: the build of `dd4ffe6` ends the session when an icon comes.

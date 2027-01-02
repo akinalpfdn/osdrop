@@ -1,4 +1,5 @@
 import CoreBridge
+import Foundation
 
 /// Sharing this Mac's windows, as the app drives it (docs/PROTOCOL.md "Shared windows").
 protocol WindowDriving: Sendable {
@@ -16,6 +17,8 @@ protocol WindowDriving: Sendable {
     func sendWindowFrame(_ id: UInt32, _ frame: WindowFrame)
     /// The cursor the app shows over the window; core sends it only when it changed.
     func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) async throws(CoreError)
+    /// The icon of the window's app, a PNG image (`AppIconImage`).
+    func setWindowIcon(_ id: UInt32, png: Data) async throws(CoreError)
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) async throws(CoreError)
 }
 
@@ -24,6 +27,9 @@ protocol WindowDriving: Sendable {
 protocol ShownWindowDriving: Sendable {
     var shownWindowEvents: AsyncStream<ShownWindowEvent> { get }
     var windowFrames: WindowFrameFeed { get }
+    /// The held left button moves the window, or no longer does.
+    func windowDragStarted(_ window: ShownWindowID)
+    func windowDragStopped()
     func returnWindow(_ window: ShownWindowID, _ reason: ShownWindowReturn)
     func requestWindowKeyframe(_ window: ShownWindowID)
     func setWindowPresence(_ window: ShownWindowID, _ presence: WindowPresence)

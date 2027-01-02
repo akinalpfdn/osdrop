@@ -38,7 +38,7 @@ final class WindowDragController {
     /// The button that brought a window here is still down.
     private var isHeld = false
     private var following: Carried?
-    private var follower: Task<Void, Never>?
+    private let follower: CursorFollower
 
     init(
         mesh: any WindowDriving, services: WindowDragServices, displays: @escaping @MainActor () -> [CGRect],
@@ -48,6 +48,7 @@ final class WindowDragController {
         self.services = services
         self.displays = displays
         self.releaseMove = releaseMove
+        follower = CursorFollower(cursor: services.cursorLocation)
         watcher = services.makeWatcher()
         watcher.onChange = { [weak self] moving in self?.moveChanged(moving) }
     }
@@ -90,23 +91,13 @@ final class WindowDragController {
     }
 
     private func release(_ moved: MovedWindow?, for device: DeviceID) async {
-        await releaseMove(insideOfEdge(services.cursorLocation()))
+        await releaseMove(EdgeRelease.point(near: services.cursorLocation(), on: displays()))
         try? await Task.sleep(for: services.settle)  // not cancelled: the window must not stay behind
         guard let moved, let window = watcher.window(of: moved) else {
             Log.windows.error("A dragged window was not found; it stays")
             return
         }
         await send?(Carried(window: window, original: moved.original, grab: moved.grab), device)
-    }
-
-    /// Away from the edge the cursor left through: released there, macOS would tile the window.
-    private func insideOfEdge(_ point: CGPoint) -> CGPoint {
-        let display = displays().first { $0.insetBy(dx: -1, dy: -1).contains(point) }
-        guard let display else { return point }
-        let distance = Tunables.Windows.tilingDistance
-        let area = display.insetBy(dx: min(distance, display.width / 2), dy: min(distance, display.height / 2))
-        return CGPoint(
-            x: min(max(point.x, area.minX), area.maxX), y: min(max(point.y, area.minY), area.maxY))
     }
 
     // MARK: - Back
@@ -121,10 +112,7 @@ final class WindowDragController {
 
     /// Where a window of this size goes that was dragged back, held at `grab`.
     func landing(_ size: CGSize, grab: CGFloat) -> CGRect {
-        let cursor = services.cursorLocation()
-        return CGRect(
-            x: (cursor.x - grab * size.width).rounded(), y: (cursor.y - Tunables.Windows.titleBarGrab).rounded(),
-            width: size.width, height: size.height)
+        CGRect(origin: HeldWindow.origin(under: services.cursorLocation(), width: size.width, grab: grab), size: size)
     }
 
     /// A window dragged back is in its landing place: it follows the cursor while it is held.
@@ -133,23 +121,14 @@ final class WindowDragController {
         endFollowing()
         following = carried
         mesh.windowDragStarted()  // it may leave again
-        follower = Task { [weak self] in
-            var last: CGPoint?
-            while !Task.isCancelled, let self {
-                let size = carried.original.size
-                let origin = landing(size, grab: carried.grab).origin
-                if origin != last {
-                    last = origin
-                    _ = carried.window.move(to: origin)
-                }
-                try? await Task.sleep(for: Tunables.Windows.followInterval)  // cancelled when it is let go
-            }
+        follower.start { cursor in
+            let width = carried.original.width
+            _ = carried.window.move(to: HeldWindow.origin(under: cursor, width: width, grab: carried.grab))
         }
     }
 
     private func endFollowing() {
-        follower?.cancel()
-        follower = nil
+        follower.stop()
         following = nil
     }
 }

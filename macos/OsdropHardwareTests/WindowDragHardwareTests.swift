@@ -74,7 +74,7 @@ struct WindowDragHardwareTests {
     func leavesTheEdge() async throws {
         let home = CGEventInjector.currentCursorLocation()
         let window = makeWindow()
-        let watcher = WindowServerDragWatcher(watchesOwnWindows: true)
+        let watcher = WindowServerDragWatcher(.own)
         let capture = EventTapCapture()
         watcher.start()
         try capture.start(layout: .current())

@@ -93,6 +93,18 @@ struct PictureWindowTests {
         #expect(log.presences == [WindowPresence(hovered: true, keyboard: false)])
     }
 
+    @Test("Its title bar goes under the cursor, held where the other computer's window was")
+    func isHeld() throws {
+        let height = try #require(NSScreen.screens.first).frame.height
+        picture.hold(at: CGPoint(x: 400, y: 300), grab: 0.5)
+        let frame = picture.window.frame
+        #expect(frame.midX == 400)
+        let top: CGFloat = height - 300 + Tunables.Windows.titleBarGrab
+        #expect(frame.maxY == top)
+        #expect(contentSize == CGSize(width: 500, height: 400))
+        #expect(log.sizes.isEmpty)
+    }
+
     @Test("The close button asks, and leaves closing to the controller")
     func asksToClose() {
         #expect(!picture.windowShouldClose(picture.window))

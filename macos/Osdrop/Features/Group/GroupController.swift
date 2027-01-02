@@ -174,7 +174,9 @@ final class GroupController {
         self.windows = windows
         input?.onRefused = { [weak windows] in windows?.cursorRefused() }
         windows.start()
-        let shownWindows = ShownWindowsController(mesh: mesh, services: services.shownWindows)
+        let shownWindows = ShownWindowsController(mesh: mesh, services: services.shownWindows) {
+            [weak input] point in await input?.endWindowMove(at: point)
+        }
         self.shownWindows = shownWindows
         shownWindows.start()
         deviceID = mesh.deviceID

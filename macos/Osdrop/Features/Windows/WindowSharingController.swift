@@ -1,5 +1,5 @@
+import AppKit
 import CoreBridge
-import CoreGraphics
 import Observation
 
 /// What sharing windows needs. The app passes the real services; tests pass fakes.
@@ -389,9 +389,22 @@ final class WindowSharingController {
             scalePercent: UInt16(size.scale * 100), title: WireText.cut(window.title, toBytes: 255))
         do throws(CoreError) {
             let id = try await mesh.shareWindow(look, appName: appName, grab: grab, with: device)
+            sendIcon(window.appIcon, of: id)
             return Opened(id: id, look: look, appName: appName)
         } catch {
             throw WindowNoticeError(Self.notice(for: error, name: nameOf(device)))
+        }
+    }
+
+    /// For the other computer's task switcher. Without one it shows Osdrop's.
+    private func sendIcon(_ icon: NSImage?, of id: UInt32) {
+        guard let png = icon.flatMap(AppIconImage.png) else { return }
+        Task { [mesh] in
+            do throws(CoreError) {
+                try await mesh.setWindowIcon(id, png: png)
+            } catch {
+                Log.windows.info("An app's icon was not sent: \(String(describing: error), privacy: .public)")
+            }
         }
     }
 

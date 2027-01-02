@@ -281,7 +281,8 @@ the feature, and only those are offered them.
   decoded the window goes back.
 - **Mac, in the Dock.** Osdrop has no Dock icon. While it shows windows it gets one (`AppDock`), so
   that they are found in ⌘Tab, with the icon of the app used last. The owner sends that icon as a
-  PNG image (WindowIcon); until it comes the icon is Osdrop's.
+  PNG image (WindowIcon); until it comes the icon is Osdrop's. The Mac sends the icon of each window
+  it shares, 128 pixels a side or smaller when that exceeds 32 KB.
 - **Windows, showing** (`windows/engine/src/shown`). `WindowHost` owns a thread with a message loop
   and a `PictureWindow` per window: an ordinary, per-monitor DPI aware window as large as on the Mac,
   in front without taking the keyboard. Its messages go through the portable `WindowView`
@@ -340,6 +341,11 @@ on the other side, that a button holds a window on its way.
   which opens it on the other computer before its display is ready. A window dragged back is moved
   through Accessibility while the button is held; no app sees a press, because a tab or a button may
   be under the cursor.
+- **Mac, another computer's window.** `ShownWindowDrags` opens it with its title bar under the cursor
+  and keeps it there while the button is held (`CursorFollower`, as for a window that comes back). A
+  second `WindowServerDragWatcher`, for Osdrop's own windows, notices when the user moves it. Once
+  the cursor carried it home it goes back to its owner at once; here it turns invisible, its move is
+  ended away from the edge, and only then it closes.
 - **PC.** `PictureWindow` opens with its title bar under the cursor, and `WindowHost` asks core to
   press the left button there. Windows' own move loop then holds it, so snapping works as for any
   window. `WM_MOVING` reports a move; a taken window is closed, which ends the loop.

@@ -369,6 +369,7 @@ final class FakeMesh: MeshDriving, ShowingNoWindows, @unchecked Sendable {
     func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) async throws(CoreError) {}
     func updateWindow(_ id: UInt32, _ look: WindowLook) async throws(CoreError) {}
     func sendWindowFrame(_ id: UInt32, _ frame: WindowFrame) {}
+    func setWindowIcon(_ id: UInt32, png: Data) async throws(CoreError) {}
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) async throws(CoreError) {}
 
     // Input control is not driven here.

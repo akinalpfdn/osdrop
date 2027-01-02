@@ -292,7 +292,7 @@ struct MeshTests {
                 }
             })
 
-        let id = try mac.shareWindow(look, appName: "Xcode", grab: nil, with: other.deviceID)
+        let id = try mac.shareWindow(look, appName: "Xcode", grab: 250, with: other.deviceID)
         #expect(await windowEvents.wait { $0.contains(.keyframeNeeded(id)) }, "the other computer opened it")
         try mac.sendWindowFrame(
             id, WindowFrame(data: Data(repeating: 1, count: 5_000), isKeyframe: true, captureTimeMicroseconds: 1))
@@ -305,7 +305,7 @@ struct MeshTests {
         // The other computer's side of the same window.
         let shown = ShownWindowID(owner: mac.deviceID, id: id)
         #expect(await shownEvents.wait { $0.contains(.cursor(shown, .text)) })
-        #expect(await shownEvents.events.first == .opened(shown, look, appName: "Xcode"))
+        #expect(await shownEvents.events.first == .opened(shown, look, appName: "Xcode", grab: 250))
         let (frames, sink) = AsyncStream.makeStream(of: WindowFrame.self)
         _ = other.windowFrames.connect(shown) { sink.yield($0) }
         // Core repairs the last frame or asks for another; a keyframe follows either way.
@@ -322,6 +322,20 @@ struct MeshTests {
         let arrived = await windowEvents.events
         #expect(arrived.contains(.presence(id, hovered: true, keyboard: true)))
         #expect(arrived.contains(.input(id, .key(page: 7, usage: 4, action: 1))))
+        let icon =
+            Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+            + Data([0, 0, 0, 32, 0, 0, 0, 32])
+        try mac.setWindowIcon(id, png: icon)
+        #expect(await shownEvents.wait { $0.contains(.icon(shown, icon)) })
+        #expect(throws: CoreError.valueOutOfRange) { try mac.setWindowIcon(id, png: Data([1, 2])) }
+        try other.windowDragStarted(shown)
+        try other.windowDragStopped()
+
+        let second = try mac.shareWindow(look, appName: "Xcode", grab: nil, with: other.deviceID)
+        let shownSecond = ShownWindowID(owner: mac.deviceID, id: second)
+        #expect(await shownEvents.wait { $0.contains(.opened(shownSecond, look, appName: "Xcode", grab: nil)) })
+        try other.returnWindow(shownSecond, .dragged(grab: 400))
+        #expect(await windowEvents.wait { $0.contains(.returned(second, .dragged(grab: 400))) })
         #expect(throws: CoreError.notFound) {
             try other.returnWindow(ShownWindowID(owner: mac.deviceID, id: id + 1), .closedByUser)
         }

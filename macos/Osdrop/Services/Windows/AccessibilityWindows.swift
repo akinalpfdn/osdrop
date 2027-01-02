@@ -88,6 +88,8 @@ final class AccessibilityWindow: AppWindow {
         Self.remove(observer, termination)
     }
 
+    var appIcon: NSImage? { app.icon }
+
     var title: String { Self.value(of: element, kAXTitleAttribute) as? String ?? "" }
 
     var isFullScreen: Bool { Self.value(of: element, Self.fullScreenAttribute) as? Bool ?? false }

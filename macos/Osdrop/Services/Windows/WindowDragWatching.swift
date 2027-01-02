@@ -1,6 +1,6 @@
 import AppKit
 
-/// Notices windows of other apps that the user moves on this Mac.
+/// Notices windows that the user moves on this Mac.
 @MainActor
 protocol WindowDragWatching: AnyObject {
     /// Called when the left button begins to move a window, and when that ends.
@@ -21,11 +21,17 @@ final class WindowServerDragWatcher: WindowDragWatching {
     private(set) var current: MovedWindow?
     private var detector = WindowMoveDetector()
     private var timer: Timer?
-    private let watchesOwnWindows: Bool
+    private let watched: Watched
 
-    /// Osdrop's own windows stay where they are, except in the tests that move one.
-    init(watchesOwnWindows: Bool = false) {
-        self.watchesOwnWindows = watchesOwnWindows
+    enum Watched {
+        /// Windows of this Mac's other apps, which can be sent to another computer.
+        case otherApps
+        /// Osdrop's own, among them those that show other computers' windows.
+        case own
+    }
+
+    init(_ watched: Watched) {
+        self.watched = watched
     }
 
     func start() {
@@ -69,7 +75,7 @@ final class WindowServerDragWatcher: WindowDragWatching {
     private func window(at point: CGPoint) -> ListedWindow? {
         let front = Self.listedWindows().first { $0.frame.contains(point) }
         let isOwn = front?.process == ProcessInfo.processInfo.processIdentifier
-        return isOwn && !watchesOwnWindows ? nil : front
+        return isOwn == (watched == .own) ? front : nil
     }
 
     private static func frame(of id: CGWindowID) -> CGRect? {

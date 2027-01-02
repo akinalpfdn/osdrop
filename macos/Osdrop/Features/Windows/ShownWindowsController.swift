@@ -8,6 +8,7 @@ struct ShownWindowServices: Sendable {
             -> any PictureWindowing
     let decoders: any VideoDecoderMaking
     let makeDock: @MainActor @Sendable () -> any DockPresenting
+    let drags: ShownWindowDragServices
 }
 
 /// Windows of other computers shown on this Mac (DEVPLAN Phase 26): opens one for each, gives it
@@ -23,15 +24,24 @@ final class ShownWindowsController {
     private let mesh: any ShownWindowDriving
     private let services: ShownWindowServices
     private let dock: any DockPresenting
+    private let drags: ShownWindowDrags
     private var entries: [ShownWindowID: Entry] = [:]
     /// The windows by their last use, the latest last.
     private var order: [ShownWindowID] = []
     private var events: Task<Void, Never>?
 
-    init(mesh: any ShownWindowDriving, services: ShownWindowServices) {
+    /// `releaseMove` lets go of the window the left button moves, at a point.
+    init(
+        mesh: any ShownWindowDriving, services: ShownWindowServices,
+        releaseMove: @escaping @MainActor (CGPoint) async -> Void
+    ) {
         self.mesh = mesh
         self.services = services
         dock = services.makeDock()
+        drags = ShownWindowDrags(mesh: mesh, services: services.drags, releaseMove: releaseMove)
+        drags.find = { [weak self] number in
+            self?.entries.first { $0.value.window.number == number }?.key
+        }
     }
 
     func start() {
@@ -59,8 +69,8 @@ final class ShownWindowsController {
 
     func handle(_ event: ShownWindowEvent) {
         switch event {
-        case .opened(let id, let look, let appName):
-            open(id, look, appName: appName)
+        case .opened(let id, let look, let appName, let grab):
+            open(id, look, appName: appName, grab: grab)
         case .updated(let id, let look):
             entries[id]?.window.setLook(look)
         case .closed(let id):
@@ -69,16 +79,20 @@ final class ShownWindowsController {
             entries[id]?.window.setCursor(kind)
         case .icon(let id, let data):
             guard entries[id] != nil else { return }
-            guard let icon = ReceivedIcon.image(data) else {
+            guard let icon = AppIconImage.image(data) else {
                 Log.windows.notice("An app's icon from another computer is no image")
                 return
             }
             entries[id]?.icon = icon
             updateDock()
+        case .taken(let id):
+            taken(id)
+        case .held(let held):
+            drags.held(held)
         }
     }
 
-    private func open(_ id: ShownWindowID, _ look: WindowLook, appName: String) {
+    private func open(_ id: ShownWindowID, _ look: WindowLook, appName: String, grab: Int?) {
         let mesh = mesh
         let window = services.makeWindow(
             look, appName,
@@ -100,7 +114,14 @@ final class ShownWindowsController {
         entries[id] = Entry(window: window, picture: picture)
         order.append(id)
         updateDock()
-        window.show()
+        drags.setActive(true)
+        if let grab {
+            drags.landed(id, window, grab: CGFloat(grab) / 1_000)
+            window.show()
+            window.activate()  // the user's hand brought it
+        } else {
+            window.show()
+        }
         if mesh.windowFrames.connect(id, { picture.decode($0) }) {
             mesh.requestWindowKeyframe(id)  // the first one came before the window was there
         }
@@ -113,11 +134,30 @@ final class ShownWindowsController {
         close(id)
     }
 
+    /// The cursor carried the window back to its owner. It goes at once, and closes here once its
+    /// move ended: macOS moves it until then.
+    private func taken(_ id: ShownWindowID) {
+        guard let entry = entries[id], let move = drags.take(id) else { return }
+        mesh.returnWindow(id, .dragged(grab: move.grab))
+        entry.window.vanish()
+        forget(id)
+        Task {
+            await move.endMove()
+            entry.window.close()
+        }
+    }
+
     private func close(_ id: ShownWindowID) {
-        guard let entry = entries.removeValue(forKey: id) else { return }
-        order.removeAll { $0 == id }
-        entry.picture.stop()
+        guard let entry = entries[id] else { return }
+        drags.closed(id)
+        forget(id)
         entry.window.close()
+    }
+
+    private func forget(_ id: ShownWindowID) {
+        entries.removeValue(forKey: id)?.picture.stop()
+        order.removeAll { $0 == id }
+        drags.setActive(!entries.isEmpty)
         updateDock()
     }
 

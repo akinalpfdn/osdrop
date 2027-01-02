@@ -665,12 +665,18 @@ private final class MeshCallbackBox: Sendable {
         callbacks.window_returned = { context, id, reason, grab in
             MeshCallbackBox.from(context)?.windows.yield(.returned(id, WindowReturnReason(reason, grab: grab)))
         }
-        callbacks.window_taken = { context, _, _, target in
-            guard let target else { return }
-            MeshCallbackBox.from(context)?.windows.yield(.taken(by: deviceID(target)))
+        callbacks.window_taken = { context, owner, id, target in
+            guard let owner, let target, let box = MeshCallbackBox.from(context) else { return }
+            if id == 0 {
+                box.windows.yield(.taken(by: deviceID(target)))
+            } else {
+                box.shown.yield(.taken(ShownWindowID(owner: deviceID(owner), id: id)))
+            }
         }
         callbacks.window_held = { context, held in
+            // Whose window it is shows only when it comes, in one stream or the other.
             MeshCallbackBox.from(context)?.windows.yield(.held(held == 1))
+            MeshCallbackBox.from(context)?.shown.yield(.held(held == 1))
         }
         callbacks.window_keyframe_needed = { context, id in
             MeshCallbackBox.from(context)?.windows.yield(.keyframeNeeded(id))
@@ -685,11 +691,14 @@ private final class MeshCallbackBox: Sendable {
             guard let input = input?.pointee else { return }
             MeshCallbackBox.from(context)?.windows.yield(.input(id, ControlInput(input)))
         }
-        callbacks.window_opened = { context, owner, id, look, appName, _, _ in
+        callbacks.window_opened = { context, owner, id, look, appName, dragged, grab in
             guard let owner, let look = look?.pointee, let box = MeshCallbackBox.from(context) else { return }
             let window = ShownWindowID(owner: deviceID(owner), id: id)
             box.frames.opened(window)
-            box.shown.yield(.opened(window, WindowLook(look), appName: appName.map { String(cString: $0) } ?? ""))
+            box.shown.yield(
+                .opened(
+                    window, WindowLook(look), appName: appName.map { String(cString: $0) } ?? "",
+                    grab: dragged == 1 ? Int(grab) : nil))
         }
         callbacks.window_updated = { context, owner, id, look in
             guard let owner, let look = look?.pointee else { return }
