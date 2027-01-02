@@ -176,6 +176,23 @@ internal sealed class EngineHost : IGroupEngine, IAsyncDisposable
 
     public Task ReconnectInputAsync() => Native.Run(() => NativeMethods.ReconnectInput(_engine));
 
+    public Task<CoreResult> SendWindowAsync(string deviceId)
+    {
+        byte[] id = Convert.FromHexString(deviceId);
+        return Native.Run(() => SendWindowNative(_engine, id));
+    }
+
+    public Task BringWindowBackAsync(uint id) => Native.Run(() => NativeMethods.BringWindowBack(_engine, id));
+
+    public Task<WindowSharingState> GetSharedWindowsAsync() => Native.Run(() => ReadSharedWindows(_engine));
+
+    public Task<IReadOnlyList<string>> GetWindowViewersAsync() =>
+        Native.Run<IReadOnlyList<string>>(() => ReadWindowViewers(_engine));
+
+    public Task<FrontWindow> GetFrontWindowAsync() => Native.Run(() => ReadFrontWindow(_engine));
+
+    public Task DismissWindowNoticeAsync() => Native.Run(() => NativeMethods.DismissWindowNotice(_engine));
+
     /// <summary>
     /// Stops the engine and starts it again with new options, on the native queue, so no call runs in
     /// between; this host and its subscribers stay. A failed start leaves no engine: calls then fail.
@@ -349,6 +366,69 @@ internal sealed class EngineHost : IGroupEngine, IAsyncDisposable
             state.Capturing == 1 ? Utf8.Hex(state.TargetId, NativeSizes.DeviceId) : null,
             notice,
             ServesOtherCopy: state.TurnedAway == 1);
+    }
+
+    private static unsafe CoreResult SendWindowNative(nint engine, byte[] deviceId)
+    {
+        fixed (byte* id = deviceId)
+        {
+            return NativeMethods.SendWindow(engine, id);
+        }
+    }
+
+    private static unsafe WindowSharingState ReadSharedWindows(nint engine)
+    {
+        WindowSharingState state = WindowSharingState.Empty;
+        NativeSharedWindow[] windows = ReadList<NativeSharedWindow>((items, capacity, count) =>
+        {
+            NativeWindowState read;
+            CoreResult result = NativeMethods.SharedWindows(engine, items, capacity, count, &read);
+            if (result is CoreResult.Ok or CoreResult.BufferTooSmall)
+            {
+                state = new WindowSharingState(
+                    [], read.Sending == 1, read.Notice, Utf8.Hex(read.NoticeDeviceId, NativeSizes.DeviceId));
+            }
+            return result;
+        });
+        var list = new List<SharedWindow>(windows.Length);
+        fixed (NativeSharedWindow* pointer = windows)
+        {
+            for (int i = 0; i < windows.Length; ++i)
+            {
+                NativeSharedWindow* window = pointer + i;
+                list.Add(new SharedWindow(
+                    window->Id, Utf8.Hex(window->DeviceId, NativeSizes.DeviceId),
+                    Utf8.Read(window->AppName, NativeSizes.Name), Utf8.Read(window->Title, NativeSizes.Name)));
+            }
+        }
+        return state with { Windows = list };
+    }
+
+    private static unsafe List<string> ReadWindowViewers(nint engine)
+    {
+        NativeDeviceId[] viewers = ReadList<NativeDeviceId>(
+            (items, capacity, count) => NativeMethods.WindowViewers(engine, items, capacity, count));
+        var list = new List<string>(viewers.Length);
+        fixed (NativeDeviceId* pointer = viewers)
+        {
+            for (int i = 0; i < viewers.Length; ++i)
+            {
+                list.Add(Utf8.Hex(pointer[i].Value, NativeSizes.DeviceId));
+            }
+        }
+        return list;
+    }
+
+    private static unsafe FrontWindow ReadFrontWindow(nint engine)
+    {
+        NativeSharedWindow window;
+        WindowNotice notice;
+        if (NativeMethods.FrontWindow(engine, &window, &notice) != CoreResult.Ok)
+        {
+            return new FrontWindow(WindowNotice.NoWindow);
+        }
+        return new FrontWindow(
+            notice, Utf8.Read(window.AppName, NativeSizes.Name), Utf8.Read(window.Title, NativeSizes.Name));
     }
 
     private static unsafe List<LayoutComputer> ReadLayout(nint engine)

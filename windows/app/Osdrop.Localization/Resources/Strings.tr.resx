@@ -669,4 +669,46 @@
   <data name="SettingsScreenNumber" xml:space="preserve">
     <value>Ekran {0}</value>
   </data>
+  <data name="WindowsTitle" xml:space="preserve">
+    <value>Pencereler</value>
+  </data>
+  <data name="WindowsSend" xml:space="preserve">
+    <value>“{0}” penceresini {1} üzerinde aç</value>
+  </data>
+  <data name="WindowsShownOn" xml:space="preserve">
+    <value>{0} üzerinde</value>
+  </data>
+  <data name="WindowsBringBack" xml:space="preserve">
+    <value>Geri getir</value>
+  </data>
+  <data name="WindowsNoticeNoWindow" xml:space="preserve">
+    <value>Gönderilecek pencere yok. Önce pencereye tıkla, sonra bu paneli aç.</value>
+  </data>
+  <data name="WindowsNoticeFullScreen" xml:space="preserve">
+    <value>Tam ekran bir pencere gönderilemez. Önce tam ekrandan çık.</value>
+  </data>
+  <data name="WindowsNoticeElevated" xml:space="preserve">
+    <value>Öndeki pencere yönetici olarak çalışan bir uygulamanın. Osdrop onu gönderemez.</value>
+  </data>
+  <data name="WindowsNoticeCannotMove" xml:space="preserve">
+    <value>Uygulama, Osdrop'un bu pencereyi taşımasına izin vermiyor.</value>
+  </data>
+  <data name="WindowsNoticeTooMany" xml:space="preserve">
+    <value>Dört pencere zaten başka bilgisayarlarda. Önce birini geri getir.</value>
+  </data>
+  <data name="WindowsNoticeRefused" xml:space="preserve">
+    <value>{0} bu PC'den daha fazla pencere almıyor.</value>
+  </data>
+  <data name="WindowsNoticeNeedsUpdate" xml:space="preserve">
+    <value>{0} üzerindeki Osdrop pencere göstermek için çok eski. Orada güncelle.</value>
+  </data>
+  <data name="WindowsNoticeDisconnected" xml:space="preserve">
+    <value>{0} ile bağlantı kesildi, pencere geri geldi.</value>
+  </data>
+  <data name="WindowsNoticeNoMonitor" xml:space="preserve">
+    <value>Pencere için gereken sanal ekran başlamadı. Onarmak için Osdrop'u yeniden kur.</value>
+  </data>
+  <data name="WindowsNoticePictureFailed" xml:space="preserve">
+    <value>Pencere diğer bilgisayarda gösterilemedi.</value>
+  </data>
 </root>

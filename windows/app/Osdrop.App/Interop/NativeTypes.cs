@@ -94,6 +94,23 @@ internal enum EngineEventKind
     CornerEntered = 24,
     CornerLeft = 25,
     CornerDropped = 26,
+    WindowsChanged = 27,
+}
+
+/// <summary>osdrop_engine_window_notice.</summary>
+internal enum WindowNotice
+{
+    Ok = 0,
+    NoWindow = 1,
+    FullScreen = 2,
+    Elevated = 3,
+    CannotMove = 4,
+    TooMany = 5,
+    Refused = 6,
+    NeedsUpdate = 7,
+    Disconnected = 8,
+    NoMonitor = 9,
+    PictureFailed = 10,
 }
 
 internal static class NativeSizes
@@ -312,4 +329,30 @@ internal unsafe struct NativeCorner
     public ushort Zone;
     public ushort Inset;
     public ulong BoxWindow;
+}
+
+/// <summary>osdrop_engine_shared_window.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeSharedWindow
+{
+    public uint Id;
+    public fixed byte DeviceId[NativeSizes.DeviceId];
+    public fixed byte AppName[NativeSizes.Name];
+    public fixed byte Title[NativeSizes.Name];
+}
+
+/// <summary>osdrop_engine_window_state.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeWindowState
+{
+    public byte Sending;
+    public WindowNotice Notice;
+    public fixed byte NoticeDeviceId[NativeSizes.DeviceId];
+}
+
+/// <summary>One of osdrop_engine_window_viewers' IDs.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeDeviceId
+{
+    public fixed byte Value[NativeSizes.DeviceId];
 }

@@ -4,6 +4,7 @@ using Osdrop.App.Control;
 using Osdrop.App.Group;
 using Osdrop.App.Services;
 using Osdrop.App.Settings;
+using Osdrop.App.Sharing;
 using Osdrop.App.Transfers;
 
 namespace Osdrop.App.TrayPanel;
@@ -42,6 +43,10 @@ public sealed partial class PanelViewModel(
     [ObservableProperty]
     public partial TransfersViewModel? Transfers { get; private set; }
 
+    /// <summary>This PC's windows on other computers.</summary>
+    [ObservableProperty]
+    public partial WindowSharingViewModel? Sharing { get; private set; }
+
     /// <summary>Why the engine did not start; null while it starts or runs.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStartFailure))]
@@ -59,14 +64,18 @@ public sealed partial class PanelViewModel(
 
     internal void Started(
         GroupViewModel group, ControlViewModel control, SettingsViewModel settings, TransfersViewModel transfers,
-        Func<bool, Task> setDragLoopback)
+        WindowSharingViewModel sharing, Func<bool, Task> setDragLoopback)
     {
         _setDragLoopback = setDragLoopback;
         Transfers = transfers;
+        Sharing = sharing;
         Control = control;
         Settings = settings;
         Group = group;
     }
+
+    /// <summary>The panel is on screen: it names the window the user worked in before opening it.</summary>
+    internal void Opened() => _ = Sharing?.RefreshFrontWindowAsync();
 
     partial void OnIsDragLoopbackChanged(bool value) => _ = _setDragLoopback?.Invoke(value);
 

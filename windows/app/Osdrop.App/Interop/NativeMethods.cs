@@ -161,4 +161,30 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(_engine, EntryPoint = "osdrop_engine_reconnect_input")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial CoreResult ReconnectInput(nint engine);
+
+    [LibraryImport(_engine, EntryPoint = "osdrop_engine_send_window")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial CoreResult SendWindow(nint engine, byte* deviceId);
+
+    [LibraryImport(_engine, EntryPoint = "osdrop_engine_bring_window_back")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial CoreResult BringWindowBack(nint engine, uint id);
+
+    [LibraryImport(_engine, EntryPoint = "osdrop_engine_shared_windows")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial CoreResult SharedWindows(
+        nint engine, NativeSharedWindow* windows, nuint capacity, nuint* count, NativeWindowState* state);
+
+    [LibraryImport(_engine, EntryPoint = "osdrop_engine_window_viewers")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial CoreResult WindowViewers(
+        nint engine, NativeDeviceId* deviceIds, nuint capacity, nuint* count);
+
+    [LibraryImport(_engine, EntryPoint = "osdrop_engine_front_window")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial CoreResult FrontWindow(nint engine, NativeSharedWindow* window, WindowNotice* notice);
+
+    [LibraryImport(_engine, EntryPoint = "osdrop_engine_dismiss_window_notice")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial CoreResult DismissWindowNotice(nint engine);
 }

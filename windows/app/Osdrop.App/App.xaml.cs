@@ -10,6 +10,7 @@ using Osdrop.App.Group;
 using Osdrop.App.Interop;
 using Osdrop.App.Services;
 using Osdrop.App.Settings;
+using Osdrop.App.Sharing;
 using Osdrop.App.Transfers;
 using Osdrop.App.Tray;
 using Osdrop.App.TrayPanel;
@@ -148,7 +149,8 @@ public partial class App : Application, IDisposable
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
-        _panelModel.Started(_group, control, _settingsModel, transfers, engine.SetDragLoopbackAsync);
+        var sharing = new WindowSharingViewModel(engine, _group);
+        _panelModel.Started(_group, control, _settingsModel, transfers, sharing, engine.SetDragLoopbackAsync);
         await SettingsViewModel.ApplyPointerSpeedsAsync(engine, _settings).ConfigureAwait(true);
         await _group.RefreshAsync().ConfigureAwait(true);
         await control.RefreshAsync().ConfigureAwait(true);

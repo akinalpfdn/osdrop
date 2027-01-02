@@ -198,6 +198,37 @@ internal sealed class FakeEngine : IGroupEngine
         return Task.CompletedTask;
     }
 
+    public WindowSharingState SharedWindows { get; set; } = WindowSharingState.Empty;
+    public List<string> WindowViewers { get; } = [];
+    public FrontWindow FrontWindow { get; set; } = new(WindowNotice.NoWindow);
+    public List<string> WindowSends { get; } = [];
+    public List<uint> WindowsBroughtBack { get; } = [];
+    public int WindowNoticeDismissals { get; private set; }
+
+    public Task<CoreResult> SendWindowAsync(string deviceId)
+    {
+        WindowSends.Add(deviceId);
+        return Task.FromResult(CoreResult.Ok);
+    }
+
+    public Task BringWindowBackAsync(uint id)
+    {
+        WindowsBroughtBack.Add(id);
+        return Task.CompletedTask;
+    }
+
+    public Task<WindowSharingState> GetSharedWindowsAsync() => Task.FromResult(SharedWindows);
+
+    public Task<IReadOnlyList<string>> GetWindowViewersAsync() => Task.FromResult<IReadOnlyList<string>>([.. WindowViewers]);
+
+    public Task<FrontWindow> GetFrontWindowAsync() => Task.FromResult(FrontWindow);
+
+    public Task DismissWindowNoticeAsync()
+    {
+        WindowNoticeDismissals++;
+        return Task.CompletedTask;
+    }
+
     public Task<CoreResult> RestartAsync(EngineOptions options)
     {
         Restarts.Add(options);

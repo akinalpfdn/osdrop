@@ -7,6 +7,7 @@
                  xmlns:res="clr-namespace:Osdrop.Localization;assembly=Osdrop.Localization"
                  xmlns:panel="clr-namespace:Osdrop.App.TrayPanel"
                  xmlns:group="clr-namespace:Osdrop.App.Group"
+                 xmlns:sharing="clr-namespace:Osdrop.App.Sharing"
                  mc:Ignorable="d"
                  d:DataContext="{d:DesignInstance Type=panel:PanelViewModel}"
                  Title="{x:Static res:Strings.AppName}"
@@ -178,6 +179,51 @@
         <TextBlock Margin="{StaticResource Osdrop.Thickness.ItemGap}" Text="{Binding HintText}"
                    Style="{StaticResource Osdrop.Text.Caption}"
                    Visibility="{Binding ShowsHint, Converter={StaticResource Osdrop.Converter.Visible}}" />
+      </StackPanel>
+
+      <!-- This PC's windows on other computers, and the window that can go to one. -->
+      <StackPanel DataContext="{Binding Sharing}"
+                  Visibility="{Binding IsShown, Converter={StaticResource Osdrop.Converter.Visible}, FallbackValue=Collapsed}">
+        <Border Style="{StaticResource Osdrop.Divider}" />
+        <TextBlock Text="{x:Static res:Strings.WindowsTitle}" Style="{StaticResource Osdrop.Text.Section}" />
+        <ItemsControl ItemsSource="{Binding Windows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="{x:Type sharing:SharedWindowItem}">
+              <DockPanel Margin="{StaticResource Osdrop.Thickness.ItemGap}">
+                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Window24" FontSize="{StaticResource Osdrop.FontSize.Icon}"
+                               Margin="{StaticResource Osdrop.Thickness.IconGap}" VerticalAlignment="Top" />
+                <ui:Button DockPanel.Dock="Right" VerticalAlignment="Top" Content="{x:Static res:Strings.WindowsBringBack}"
+                           Command="{Binding DataContext.BringBackCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                           CommandParameter="{Binding}" />
+                <StackPanel Margin="{StaticResource Osdrop.Thickness.ButtonGap}">
+                  <TextBlock Text="{Binding Name}" Style="{StaticResource Osdrop.Text.Body}" TextWrapping="NoWrap"
+                             TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                  <TextBlock Text="{Binding ShownOn}" Style="{StaticResource Osdrop.Text.Caption}" />
+                </StackPanel>
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding Targets}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="{x:Type sharing:WindowTarget}">
+              <ui:Button Margin="{StaticResource Osdrop.Thickness.ItemGap}" AutomationProperties.Name="{Binding Text}"
+                         Command="{Binding DataContext.SendCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                         CommandParameter="{Binding}">
+                <TextBlock Text="{Binding Text}" Style="{StaticResource Osdrop.Text.Body}" />
+              </ui:Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Margin="{StaticResource Osdrop.Thickness.ItemGap}" Text="{Binding WhyNone}"
+                   Style="{StaticResource Osdrop.Text.Caption}"
+                   Visibility="{Binding WhyNone, Converter={StaticResource Osdrop.Converter.NotNull}}" />
+        <StackPanel Visibility="{Binding HasNotice, Converter={StaticResource Osdrop.Converter.Visible}}">
+          <ui:InfoBar Margin="{StaticResource Osdrop.Thickness.SectionGap}" Severity="Warning" IsClosable="False"
+                      Message="{Binding Notice}" IsOpen="True" />
+          <ui:Button Margin="{StaticResource Osdrop.Thickness.ItemGap}" Content="{x:Static res:Strings.GroupDismiss}"
+                     Command="{Binding DismissNoticeCommand}" />
+        </StackPanel>
       </StackPanel>
 
       <!-- The group and the computers nearby. -->

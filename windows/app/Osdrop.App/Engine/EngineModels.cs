@@ -107,6 +107,22 @@ public enum ScreenCorner
 internal sealed record CornerPlacement(
     string DeviceId, string? Screen, ScreenCorner Corner, ushort Zone, ushort Inset, nint Box);
 
+/// <summary>A window of this PC on another computer; <paramref name="Title"/> may be empty.</summary>
+internal sealed record SharedWindow(uint Id, string DeviceId, string AppName, string Title);
+
+/// <summary>
+/// This PC's windows on other computers, whether one is on its way, and what there is to say: a
+/// notice and the computer it is about.
+/// </summary>
+internal sealed record WindowSharingState(
+    IReadOnlyList<SharedWindow> Windows, bool IsSending, WindowNotice Notice, string NoticeDeviceId)
+{
+    public static WindowSharingState Empty { get; } = new([], IsSending: false, WindowNotice.Ok, string.Empty);
+}
+
+/// <summary>The window that would be sent now: what it is called, or why there is none.</summary>
+internal sealed record FrontWindow(WindowNotice Notice, string AppName = "", string Title = "");
+
 /// <summary>One engine event; fields that do not belong to its kind are empty.</summary>
 internal sealed record EngineEvent(
     EngineEventKind Kind,
@@ -172,6 +188,15 @@ internal interface IGroupEngine
     Task DismissInputNoticeAsync();
     /// <summary>Connects to OsdropInput again now, once the service is repaired.</summary>
     Task ReconnectInputAsync();
+    /// <summary>Shows the window the user worked in last on a connected member; WindowsChanged follows.</summary>
+    Task<CoreResult> SendWindowAsync(string deviceId);
+    /// <summary>Brings a window back to this PC's own screen.</summary>
+    Task BringWindowBackAsync(uint id);
+    Task<WindowSharingState> GetSharedWindowsAsync();
+    /// <summary>The connected members that can show this PC's windows.</summary>
+    Task<IReadOnlyList<string>> GetWindowViewersAsync();
+    Task<FrontWindow> GetFrontWindowAsync();
+    Task DismissWindowNoticeAsync();
     /// <summary>Stops and starts the engine with new options (a new name); every session restarts.</summary>
     Task<CoreResult> RestartAsync(EngineOptions options);
 }

@@ -10,11 +10,13 @@ namespace Osdrop.App.TrayPanel;
 /// </summary>
 public partial class PanelWindow : Wpf.Ui.Controls.FluentWindow
 {
+    private readonly PanelViewModel _viewModel;
     private DateTime _hiddenAt = DateTime.MinValue;
 
     public PanelWindow(PanelViewModel viewModel)
     {
         InitializeComponent();
+        _viewModel = viewModel;
         DataContext = viewModel;
         // No SystemThemeWatcher here: it makes the window background transparent for a backdrop,
         // which leaves this borderless panel white. The XAML's ApplicationBackgroundBrush follows the
@@ -40,6 +42,7 @@ public partial class PanelWindow : Wpf.Ui.Controls.FluentWindow
         Show();
         PlaceAboveTaskbar();
         _ = Activate();
+        _viewModel.Opened();
     }
 
     protected override void OnDeactivated(EventArgs e)
