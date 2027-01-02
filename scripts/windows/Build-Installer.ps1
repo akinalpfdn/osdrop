@@ -3,8 +3,9 @@
     Builds the Windows installer, windows\build\installer\Osdrop-Setup.exe.
 .DESCRIPTION
     Builds the engine, the input process and the service with the release preset and runs their
-    tests, publishes the app self-contained, stages the license texts, and compiles
-    windows\installer\Osdrop.iss with Inno Setup.
+    tests, publishes the app self-contained, downloads the pinned Virtual Display Driver release and
+    checks its hash, stages the license texts, and compiles windows\installer\Osdrop.iss with Inno
+    Setup.
 
     Run it from the repository root in a shell set up by scripts\windows\Enter-DevShell.ps1.
     Needs the .NET SDK from windows\app\global.json and Inno Setup 6 or 7 (winget install
@@ -19,12 +20,22 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is many times slower with progress
+
+# The Virtual Display Driver release bundled with Osdrop (docs/THIRD_PARTY.md). Change all three
+# together, and only to a version that Osplay ships too: both use one driver store and one settings
+# file.
+$VddRelease = '25.7.23'
+$VddUrl = "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/$VddRelease/VirtualDisplayDriver-x86.Driver.Only.zip"
+$VddSha256 = 'e24210692b442b39af763536330ce78b423f19342b7a7792c26de3944e418b3a'
+$VddFiles = @('MttVDD.inf', 'mttvdd.cat', 'MttVDD.dll')
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $windows = Join-Path $repo 'windows'
 $nativeBin = Join-Path $windows 'build\release\bin'
 $output = Join-Path $windows 'build\installer'
 $stage = Join-Path $output 'stage'
+$downloads = Join-Path $output 'downloads'
 
 # Native commands do not stop the script on failure in Windows PowerShell 5.1.
 function Invoke-Native {
@@ -84,8 +95,9 @@ if (Test-Path $stage) {
     Remove-Item $stage -Recurse -Force
 }
 $appStage = Join-Path $stage 'app'
+$driverStage = Join-Path $stage 'driver'
 $licenseStage = Join-Path $stage 'licenses'
-New-Item -ItemType Directory -Force -Path $appStage, $licenseStage | Out-Null
+New-Item -ItemType Directory -Force -Path $appStage, $driverStage, $licenseStage, $downloads | Out-Null
 
 Write-Host '==> App (self-contained, win-x64)'
 Invoke-Native dotnet @(
@@ -101,6 +113,30 @@ foreach ($file in @('Osdrop.exe', 'OsdropEngine.dll', 'OsdropInput.exe', 'Osdrop
 }
 # A developer tool that types and clicks; it is not for users.
 Remove-Item (Join-Path $appStage 'OsdropInputTool.exe') -ErrorAction SilentlyContinue
+
+Write-Host "==> Virtual Display Driver $VddRelease"
+$zip = Join-Path $downloads "VirtualDisplayDriver-$VddRelease.zip"
+if (-not (Test-Path $zip)) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $VddUrl -OutFile $zip -UseBasicParsing
+}
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($hash -ne $VddSha256) {
+    Remove-Item $zip -Force
+    throw "The Virtual Display Driver download has SHA-256 $hash, expected $VddSha256"
+}
+$extracted = Join-Path $downloads "VirtualDisplayDriver-$VddRelease"
+if (Test-Path $extracted) {
+    Remove-Item $extracted -Recurse -Force
+}
+Expand-Archive -Path $zip -DestinationPath $extracted
+foreach ($file in $VddFiles) {
+    $found = Get-ChildItem $extracted -Recurse -File -Filter $file | Select-Object -First 1
+    if (-not $found) {
+        throw "The Virtual Display Driver archive has no $file"
+    }
+    Copy-Item $found.FullName (Join-Path $driverStage $file)
+}
 
 Write-Host '==> Licenses'
 $dotnetRoot = Split-Path (Get-Command dotnet).Source

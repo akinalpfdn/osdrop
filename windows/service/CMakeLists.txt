@@ -5,6 +5,7 @@ add_executable(osdrop_service
     src/monitor_server.cpp
     src/service_host.cpp
     src/vdd_devices.cpp
+    src/vdd_driver.cpp
     src/vdd_settings_file.cpp)
 
 target_compile_features(osdrop_service PRIVATE cxx_std_20)

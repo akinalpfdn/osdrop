@@ -27,6 +27,8 @@ public:
     [[nodiscard]] std::string instance(std::size_t index) override;
 
 private:
+    [[nodiscard]] win::monitor::Result add_device(std::size_t index);
+
     sys::FileLog& log_;
     /// Instance IDs; a device keeps its number while the service runs.
     std::array<std::wstring, win::monitor::kMaxMonitors> instances_;

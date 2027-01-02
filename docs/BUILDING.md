@@ -201,7 +201,9 @@ Osdrop first: `OsdropInput` serves one client at a time, and Osdrop stays connec
 `stats` prints the hook callbacks' timings, and `capture 15` captures this PC's mouse and keyboard
 for up to 15 seconds (Esc ends it; nothing acts on this PC meanwhile), then plays them back here.
 `monitor 1600 1000 20` has `OsdropService` add a virtual monitor of that size for 20 seconds; it
-needs the Virtual Display Driver, which Osplay installs.
+needs the Virtual Display Driver, which Osplay and Osdrop's installer install. For a development
+build's service to add it, put `MttVDD.inf`, `mttvdd.cat` and `MttVDD.dll` of the release pinned in
+`scripts/windows/Build-Installer.ps1` into a `driver` folder next to `OsdropService.exe`.
 
 The engine keeps its state in `%APPDATA%\Osdrop`: the identity and the group sealed with DPAPI for
 the signed-in user, and the arrangement as it is. Deleting the folder makes the PC a new computer

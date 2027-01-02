@@ -142,6 +142,11 @@ Adding and removing a monitor needs administrator rights, so `OsdropService` doe
   name or text comes from the client.
 - The driver's settings file can be in a folder every user may write to. The service refuses links
   and anything but a small ordinary file, and writes the file anew from values it has checked.
+- The service adds the driver's package only from the `driver` folder next to itself, which needs
+  administrator rights to change in an installed Osdrop. Windows checks the package's signature, and
+  refuses it there when nobody on this PC has accepted its publisher, SignPath Foundation; the
+  installer, where the user is present, is where Windows can ask. Osdrop never adds the publisher to
+  the trusted ones itself.
 
 ## Non-goals
 

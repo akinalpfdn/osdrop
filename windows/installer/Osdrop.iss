@@ -1,7 +1,8 @@
 ; Osdrop installer for Windows (DEVPLAN Phase 19). scripts/windows/Build-Installer.ps1 stages the
 ; files and compiles this script; see docs/BUILDING.md. It installs the app, the OsdropService
-; service (which keeps OsdropInput running in the signed-in user's session) and a firewall rule;
-; the uninstaller removes all of them and puts the system cursors back.
+; service (which keeps OsdropInput running in the signed-in user's session), the Virtual Display
+; Driver and a firewall rule; the uninstaller removes all of them, the driver only when no other
+; program uses it, and puts the system cursors back.
 
 #ifndef AppVersion
   #error Define AppVersion, for example /DAppVersion=0.1.0
@@ -29,6 +30,7 @@ VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\Osdrop
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+; The bundled driver is x64 only, so ARM64 Windows is not offered the install.
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 ; Windows 10 22H2 or later.
@@ -54,6 +56,7 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl,Osdrop.tr.isl"
 
 [Files]
 Source: "{#StageDir}\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
@@ -71,6 +74,8 @@ const
   FirewallRuleName = 'Osdrop';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   SPI_SETCURSORS = $0057;
+  { pnputil: the package is already in the driver store. }
+  PnpUtilUpToDate = 259;
 
 function SystemParametersInfo(Action, Param: Cardinal; Value: Cardinal; WinIni: Cardinal): Boolean;
   external 'SystemParametersInfoW@user32.dll stdcall';
@@ -107,6 +112,19 @@ end;
 procedure ReportFailure(const MessageName: String; Code: Integer);
 begin
   SuppressibleMsgBox(FmtMessage(CustomMessage(MessageName), [IntToStr(Code)]), mbError, MB_OK, IDOK);
+end;
+
+{ The driver of the virtual monitors that shared windows are shown from. Windows may ask here whether
+  to trust its publisher, which the service cannot do when it adds the package again later. Only the
+  driver store is changed: with /install, pnputil would also update Osplay's devices. }
+procedure InstallDriver;
+var
+  Code: Integer;
+begin
+  Code := RunHidden(ExpandConstant('{sysnative}\pnputil.exe'),
+    '/add-driver "' + ExpandConstant('{app}\driver\MttVDD.inf') + '"');
+  if (Code <> 0) and (Code <> PnpUtilUpToDate) then
+    ReportFailure('DriverSetupFailed', Code);
 end;
 
 { The service starts OsdropInput in the signed-in user's session and restarts it if it ends. }
@@ -163,6 +181,7 @@ begin
   if CurStep = ssPostInstall then
   begin
     RepointStartup;
+    InstallDriver;
     InstallService;
     AddFirewallRule;
   end;
@@ -174,7 +193,8 @@ begin
     Exit;
   { A running Osdrop holds its files and the input pipe. }
   RunHidden(ExpandConstant('{sysnative}\taskkill.exe'), '/F /IM Osdrop.exe');
-  { Stops OsdropInput, which shows the cursors again, and removes the service. }
+  { Stops OsdropInput, which shows the cursors again, and removes the service, the virtual monitor
+    devices and, unless Osplay or another program has a device of it, the driver. }
   RunHidden(ServicePath, '--uninstall');
   RunHidden(ExpandConstant('{sysnative}\taskkill.exe'), '/F /IM OsdropInput.exe');
   { An OsdropInput ended with the cursors hidden would leave them so; this loads them again. }

@@ -3,7 +3,8 @@
 //   OsdropService.exe --install     register the auto-start service, or point an existing one at
 //                                   this executable, and start it (administrator)
 //   OsdropService.exe --stop        stop the service so an upgrade can replace its files
-//   OsdropService.exe --uninstall   stop and remove the service and its virtual monitor devices
+//   OsdropService.exe --uninstall   stop and remove the service and its virtual monitor devices,
+//                                   and the driver if no other program uses it
 //   OsdropService.exe               entry point used by the Service Control Manager
 #include "installer.hpp"
 #include "service_host.hpp"

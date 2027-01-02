@@ -676,6 +676,11 @@ process").
   when its client disconnects, another user comes to the console or the service stops, and those a
   crash left go when it starts. Windows can refuse to let a monitor go, above all one that just
   came; the service then tries again every second. `OsdropInputTool monitor` starts one by hand.
+  The installer puts the driver's package into Windows' driver store and a copy into `driver` next to
+  the service. Osplay brings the same package and can remove it for every program, so before a
+  monitor starts the service looks for it, adds its copy again when it is missing, and replaces a
+  device whose package is gone (`vdd_driver`, `vdd_devices`). `--uninstall` removes Osdrop's devices,
+  and the package only when Windows says no device uses it.
 - **Engine** (`windows/engine/src/input`). `InputBridge` connects to the pipe (again every 2 s
   while it cannot, and after a TurnedAway from 2 s doubling up to 30 s, or at once when the shell
   repaired the service) and tells core this PC cannot be controlled while it is unreachable or

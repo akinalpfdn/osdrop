@@ -1,12 +1,18 @@
 #include "vdd_devices.hpp"
 
+#include "setup_api.hpp"
+#include "vdd_driver.hpp"
+
 #include <osdrop/sys/session.hpp>
 
 #include <windows.h>
 
 #include <cfgmgr32.h>
 #include <newdev.h>
-#include <setupapi.h>
+
+// Before devpkey.h: it defines the keys here instead of only declaring them.
+#include <devpkey.h>
+#include <initguid.h>
 
 #include <algorithm>
 #include <memory>
@@ -20,14 +26,6 @@ namespace {
 
 using win::monitor::Result;
 
-/// GUID_DEVCLASS_DISPLAY of devguid.h.
-constexpr GUID kDisplayClass{.Data1 = 0x4d36e968,
-                             .Data2 = 0xe325,
-                             .Data3 = 0x11ce,
-                             .Data4 = {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
-/// The second hardware ID of MttVDD.inf; Osplay's devices have the first, Root\MttVDD.
-constexpr std::wstring_view kHardwareId = L"MttVDD";
-constexpr const wchar_t* kDeviceName = L"OSDROPDISPLAY";
 constexpr std::wstring_view kInstancePrefix = L"ROOT\\OSDROPDISPLAY\\";
 constexpr const wchar_t* kHostKey = L"WUDF"; // under the device's parameters, read at its start
 constexpr std::wstring_view kHostGroupPrefix = L"Osdrop.";
@@ -36,34 +34,18 @@ constexpr DWORD kStatePollMilliseconds = 20;
 constexpr int kFirstStopTries = 3;
 constexpr DWORD kFirstStopPauseMilliseconds = 500;
 
-struct DeviceSetCloser {
-    void operator()(HDEVINFO set) const noexcept { SetupDiDestroyDeviceInfoList(set); }
-};
-using DeviceSet = std::unique_ptr<std::remove_pointer_t<HDEVINFO>, DeviceSetCloser>;
+/// DEVPKEY_Device_DriverInfPath of devpkey.h.
+constexpr DEVPROPKEY kDriverInfPath{
+    .fmtid = {.Data1 = 0xa8b865dd,
+              .Data2 = 0x2e3d,
+              .Data3 = 0x4094,
+              .Data4 = {0xad, 0x97, 0xe5, 0x93, 0xa7, 0x0c, 0x75, 0xd6}},
+    .pid = 5};
 
 struct KeyCloser {
     void operator()(HKEY key) const noexcept { RegCloseKey(key); }
 };
 using Key = std::unique_ptr<std::remove_pointer_t<HKEY>, KeyCloser>;
-
-struct Device {
-    DeviceSet set;
-    SP_DEVINFO_DATA data{};
-};
-
-DeviceSet owned(HDEVINFO set) {
-    return DeviceSet(set == INVALID_HANDLE_VALUE ? nullptr : set);
-}
-
-SP_DEVINFO_DATA empty_data() {
-    SP_DEVINFO_DATA data{};
-    data.cbSize = sizeof(data);
-    return data;
-}
-
-std::string last_error() {
-    return "error " + std::to_string(GetLastError());
-}
 
 std::wstring instance_of(HDEVINFO set, SP_DEVINFO_DATA& data) {
     std::array<wchar_t, MAX_DEVICE_ID_LEN> text{};
@@ -150,6 +132,20 @@ NodeState state_of(const std::wstring& instance) {
     return state;
 }
 
+/// The package (oemNN.inf) the device's driver came from; empty when it has none.
+std::wstring package_of(Device& device) {
+    DEVPROPTYPE type = 0;
+    std::array<wchar_t, MAX_PATH> text{};
+    if (!SetupDiGetDevicePropertyW(device.set.get(), &device.data, &kDriverInfPath, &type,
+                                   reinterpret_cast<BYTE*>(text.data()),
+                                   static_cast<DWORD>((text.size() - 1) * sizeof(wchar_t)), nullptr,
+                                   0) ||
+        type != DEVPROP_TYPE_STRING) {
+        return {};
+    }
+    return {text.data()};
+}
+
 /// Errors of DiInstallDevice that mean the driver store has nothing for the hardware ID.
 bool means_no_driver(DWORD error) {
     return error == ERROR_NO_DRIVER_SELECTED || error == ERROR_NO_COMPAT_DRIVERS ||
@@ -164,21 +160,37 @@ VddDevices::VddDevices(sys::FileLog& log) : log_(log) {
 }
 
 Result VddDevices::prepare(std::size_t index) {
-    std::wstring& instance = instances_.at(index);
-    if (open_device(instance)) {
-        return Result::Ok;
+    auto packages = driver_packages();
+    if (packages.empty()) {
+        if (!add_driver_package(log_)) {
+            return Result::DriverMissing;
+        }
+        packages = driver_packages();
     }
-    Device device{.set = owned(SetupDiCreateDeviceInfoList(&kDisplayClass, nullptr)),
-                  .data = empty_data()};
-    std::wstring hardware_ids(kHardwareId);
-    hardware_ids.append(2, L'\0'); // the end of the ID and of the list
-    if (!device.set ||
-        !SetupDiCreateDeviceInfoW(device.set.get(), kDeviceName, &kDisplayClass, nullptr, nullptr,
-                                  DICD_GENERATE_ID, &device.data) ||
-        !SetupDiSetDeviceRegistryPropertyW(
-            device.set.get(), &device.data, SPDRP_HARDWAREID,
-            reinterpret_cast<const BYTE*>(hardware_ids.data()),
-            static_cast<DWORD>(hardware_ids.size() * sizeof(wchar_t))) ||
+    std::wstring& instance = instances_.at(index);
+    if (auto present = open_device(instance)) {
+        const std::wstring package = package_of(*present);
+        if (std::ranges::any_of(packages, [&package](const std::wstring& candidate) {
+                return sys::same_path(candidate, package);
+            })) {
+            return Result::Ok;
+        }
+        // Osplay's uninstaller took its driver; a new device gets the one that is there now.
+        log_.info("Replacing the virtual monitor device " + sys::log_text(instance) +
+                  ", whose driver was removed");
+        if (!SetupDiCallClassInstaller(DIF_REMOVE, present->set.get(), &present->data)) {
+            log_.error("Cannot remove it: " + last_error());
+            return Result::DeviceFailed;
+        }
+        instance.clear();
+    }
+    return add_device(index);
+}
+
+Result VddDevices::add_device(std::size_t index) {
+    std::wstring& instance = instances_.at(index);
+    Device device;
+    if (!describe_device(device) ||
         !SetupDiCallClassInstaller(DIF_REGISTERDEVICE, device.set.get(), &device.data)) {
         log_.error("Cannot create a virtual monitor device: " + last_error());
         return Result::DeviceFailed;

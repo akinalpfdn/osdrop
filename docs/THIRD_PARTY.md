@@ -15,11 +15,19 @@ version changes.
 | Noise test vectors from [cacophony](https://github.com/haskell-cryptography/cacophony) and [noise-c](https://github.com/rweather/noise-c) | Handshake tests (`core/tests/data`) | Unlicense; MIT | No — test data only | Phase 6 |
 | [xUnit.net](https://xunit.net) v3 | C# tests | Apache-2.0 | No — build time only | Phase 0 |
 | [XcodeGen](https://github.com/yonaskolb/XcodeGen) | Xcode project generation | MIT | No — build tool | Phase 0 |
+| [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (MttVDD) 25.7.23 | Monitors for the windows a PC shares | MIT | Yes — signed release binaries, in the Windows installer | Phase 26 |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) | Windows installer | Inno Setup License | Installer runtime only | Phase 19 |
 
 Release packages must include each distributed component's copyright and license text: the macOS
 app in its acknowledgements resource, the Windows installer on its license page and in the install
 folder.
+
+## Virtual Display Driver
+
+The installer bundles the official signed release, unchanged and pinned by its SHA-256
+(`scripts/windows/Build-Installer.ps1`), with its MIT notice in
+`licenses\VirtualDisplayDriver-LICENSE.txt`. SignPath Foundation signed it for its project. It is the
+version Osplay ships, and has to stay so: both programs use one driver store and one settings file.
 
 ## Code from Osplay
 

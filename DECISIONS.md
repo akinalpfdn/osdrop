@@ -987,3 +987,12 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** Resizing feels slow; switching between listed sizes took 0.15 to 0.3 s without a start.
 
 ---
+
+## 2027-01-01 — Osdrop brings its own copy of the driver package
+**Chosen:** The installer bundles the pinned, signed Virtual Display Driver release that Osplay ships, adds it to the driver store without touching existing devices, and leaves a copy next to the service. The service adds that copy again when the package is missing and replaces a device whose package is gone. Uninstalling removes the package only when Windows reports that no device uses it.
+**Alternatives:** Relying on Osplay's installation; only reporting the missing driver and asking for a repair; leaving the package behind on every uninstall; trusting the driver's publisher from the installer.
+**Why:** Osplay's released uninstaller force-removes the package for every program, and that cannot be changed for versions already out. Windows itself knows whether a device still has the driver, so Osdrop needs no record of who installed it. Trusting a publisher is the user's choice.
+**Trade-offs:** About 130 KB more in the installer. Both programs have to move to a new driver version together. On a PC where nobody accepted the publisher permanently, the service cannot add the package again and the installer has to run.
+**Revisit if:** Osplay stops removing the package by force, or the driver gets a Microsoft signature.
+
+---
