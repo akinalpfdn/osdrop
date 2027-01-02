@@ -7,7 +7,7 @@ DEVPLAN reference: Phase 26. Depends on: Phase 25
 A window of a Windows app is dragged to the Mac and used from there.
 
 ## Tasks
-- [ ] Osplay's signed Virtual Display Driver bundled with the installer, and its device control moved into `OsdropService` behind the pipe's validated command set.
+- [x] Osplay's signed Virtual Display Driver bundled with the installer, and its device control moved into `OsdropService` behind the pipe's validated command set.
 - [ ] Installing next to Osplay, which uses the same driver, breaks neither; uninstalling one leaves the other working.
 - [ ] Osplay's Windows capture and encoder, and its Mac decoder and renderer, copied and adapted.
 - [ ] The window moves to the virtual monitor, returns to its place, and is identified and dragged as on the Mac.
@@ -38,8 +38,7 @@ on the Mac, step 4 on both.
   `macos/Shared/VideoDecoding`. Read its `docs/ARCHITECTURE.md`, "Virtual Display Driver control surface", first.
 
 ## Open Questions for Step 1
-From Osplay's documentation. Answered by the measurements of 2027-01-01 below, except a real Osplay session at the
-same time:
+From Osplay's documentation. Answered by the measurements of 2027-01-01 below:
 - Every driver device reads one settings file, only when it starts, and Osplay rewrites that file before each session.
   Can Osdrop's modes stay in it, or does each write have to keep the other program's?
 - Osplay's helper disables the driver devices it knows when it starts and when a session ends. Does that include
@@ -78,5 +77,31 @@ same time:
   tool started; stopping took 0.2 s, and 0.5 s one second after the monitor came. Killing the client took the monitor away
   within 0.2 s. Osplay's settings file and its devices were unchanged. Not checked yet: that the monitor takes the size
   asked for, which the engine will set.
-- Left in step 1: a real Osplay session while Osdrop's monitor runs, and uninstalling Osplay, whose "remove the driver"
-  deletes the package and the settings file for every program. Osdrop has to add its own copy of the package again.
+- 2027-01-01, a real Osplay session from the Mac while Osdrop's monitor (1600x1000) ran; only the displays and devices were
+  recorded; the picture on the Mac was normal (the user's word):
+  - Osplay's monitor came 39 s after Osdrop's and both ran for the remaining 21 s. Removing Osdrop's left Osplay's
+    running, and neither program changed the other's devices.
+  - Osdrop's monitor started in 3420x2214 again and had 1600x1000 only after Osplay's monitor came, so a listed size is
+    taken next to Osplay, but the engine still has to set it.
+  - The desktop is rearranged by the other program: Osplay's start moved Osdrop's monitor twice and the PC's second
+    monitor from 2560,200 to 7580,0. Removing Osdrop's put the second monitor back and moved Osplay's from 2560,0 to
+    4480,0. The engine has to follow its monitor's place after every display change.
+  - Second run, Osdrop's monitor started during a session: both ran for 33 s. Osplay's session then ended and Osdrop's
+    monitor was still there 11 s later, when it was closed. Osplay's settings file was unchanged.
+  - Windows remembers a mode for each set of monitors: Osdrop's monitor had 1600x1000 next to Osplay's and went to
+    3420x2214 when Osplay's left. The engine has to set the mode again after a display change, not only at the start.
+- 2027-01-01, the driver package, run on this PC with the services' own install and uninstall commands (the ones the
+  uninstallers call), a 4 s monitor after each change, not with the built installers:
+  - Osdrop uninstalled next to Osplay: its device went, the package and Osplay's three devices stayed.
+  - Osplay uninstalled with "remove the driver": the package was gone. The next monitor request added Osdrop's copy,
+    replaced the device and answered after 1.3 s, with the monitor there after 1.7 s.
+  - Osdrop uninstalled after that: no device and no package left.
+  - Both installed again: both services run, Osdrop's monitor comes. Osplay has one device instead of three. A session
+    from the Mac then worked (the user's word; its log shows the monitor coming and going), after Osplay was restarted:
+    a running Osplay does not connect again to a helper that was replaced, and fails with engine error 6.
+- 2027-01-02, `Osdrop-Setup.exe` from `Build-Installer.ps1` installed over 0.2.0 next to Osplay: no error in the setup
+  log, the driver step kept the one package, Osplay's device unchanged, the service runs from `C:\Program Files\Osdrop`.
+  An Osdrop run from another folder (the development build) was not closed by the installer.
+  The installed service then started a monitor, there after 0.4 s, and stopped it again.
+- Left in step 1: an Osplay session after this install. Adding the package on a PC that never accepted the driver's
+  publisher is not tried.
