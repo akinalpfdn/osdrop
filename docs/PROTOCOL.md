@@ -142,6 +142,7 @@ plaintext messages (65552 with the 16-byte AEAD tag). A control message is:
 | 0x69 | WindowScroll | viewer → owner (minor 2) |
 | 0x6A | WindowCursor | owner → viewer: the cursor the app shows (minor 2) |
 | 0x6B | WindowResize | viewer → owner: the user gave the window another size (minor 2) |
+| 0x6C | WindowIcon | owner → viewer: the icon of the window's app (minor 2) |
 
 ### 0x01 Hello
 
@@ -752,6 +753,20 @@ Sent once the user is done resizing. The owner resizes the window as far as its 
 allow and answers with WindowUpdate, also when the look stays as it was; of several sizes in a row
 it may apply and answer only the last. The viewer's window then takes the size of the look, unless its place is not free to
 choose (maximised, or snapped to a part of the screen).
+
+#### 0x6C WindowIcon
+
+| Field | Type | Values |
+|-------|------|--------|
+| window_id | u32 | not 0 |
+| size | u16 | 24–32768: bytes of the image |
+| reserved | u16 | 0 |
+| png | bytes[size] | a PNG image, 1–256 pixels a side |
+
+The icon of the window's app, for the viewer's task switcher. The owner sends it once after
+WindowOpen, or not at all; the viewer shows its own icon until then. Codecs check the image's
+signature and the size in its first chunk. What follows comes from another computer: the viewer
+decodes it with its system's image reader and keeps its own icon when that fails.
 
 ## Input datagrams (UDP)
 

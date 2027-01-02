@@ -76,6 +76,8 @@ control/window_scroll.bin	control	valid	105	one line up
 control/window_cursor_hidden.bin	control	valid	106	no cursor
 control/window_resize.bin	control	valid	107	half of a Full HD screen
 control/window_cursor_wait.bin	control	valid	106	the last cursor kind
+control/window_icon.bin	control	valid	108	an icon of 32 by 32 pixels
+control/window_icon_largest.bin	control	valid	108	the largest icon
 control/clipboard_text_image.bin	control	valid	64	text, HTML and an image
 control/clipboard_all_formats.bin	control	valid	64	every format
 malformed/control_empty.bin	control	error	3	empty input
@@ -262,6 +264,11 @@ malformed/window_scroll_cut.bin	control	error	3	position cut short
 malformed/window_resize_width_0.bin	control	error	8	width 0
 malformed/window_resize_height_8193.bin	control	error	8	height 8193
 malformed/window_cursor_14.bin	control	error	8	cursor kind 14
+malformed/window_icon_not_png.bin	control	error	8	a JPEG image
+malformed/window_icon_empty.bin	control	error	8	no image
+malformed/window_icon_side_257.bin	control	error	8	257 pixels high
+malformed/window_icon_too_large.bin	control	error	8	32769 bytes
+malformed/window_icon_cut.bin	control	error	3	image cut short
 malformed/clipboard_id_0.bin	control	error	8	clip_id 0
 malformed/clipboard_no_formats.bin	control	error	8	format_count 0
 malformed/clipboard_6_formats.bin	control	error	8	format_count 6

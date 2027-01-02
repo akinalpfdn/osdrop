@@ -113,6 +113,7 @@ struct Events {
         std::string app_name;
         std::optional<std::uint16_t> grab{};
         std::vector<Bytes> frames;
+        Bytes icon;
     };
     std::vector<Window> windows;
     std::vector<std::pair<std::uint32_t, std::uint8_t>> windows_closed;   ///< ID, reason
@@ -294,6 +295,11 @@ osdrop_mesh_callbacks callbacks_for(Events& events) {
                                   uint32_t /*window_id*/, const osdrop_window_look* look) {
         auto* events = static_cast<Events*>(context);
         events->update([&] { events->windows.back().title = look->title; });
+    };
+    callbacks.window_icon = [](void* context, const uint8_t* /*device_id*/, uint32_t /*window_id*/,
+                               const uint8_t* png, size_t size) {
+        auto* events = static_cast<Events*>(context);
+        events->update([&] { events->windows.back().icon.assign(png, png + size); });
     };
     callbacks.window_frame = [](void* context, const uint8_t* /*device_id*/, uint32_t /*window_id*/,
                                 const osdrop_video_frame* frame) {
@@ -1450,6 +1456,13 @@ TEST(CapiMesh, AWindowIsSharedShownAndGivenBack) {
                                    .keyframe = 1,
                                    .codec_config = 1};
     ASSERT_EQ(osdrop_mesh_send_window_frame(mac.mesh, id, &frame), OSDROP_OK);
+    const Bytes icon{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13,
+                     'I',  'H', 'D', 'R', 0,    0,    0,    64,   0, 0, 0, 64};
+    ASSERT_EQ(osdrop_mesh_set_window_icon(mac.mesh, id, icon.data(), icon.size()), OSDROP_OK);
+    EXPECT_EQ(osdrop_mesh_set_window_icon(mac.mesh, id, picture.data(), picture.size()),
+              OSDROP_ERROR_VALUE_OUT_OF_RANGE);
+    EXPECT_EQ(osdrop_mesh_set_window_icon(mac.mesh, id + 1, icon.data(), icon.size()),
+              OSDROP_ERROR_NOT_FOUND);
     look.title = "";
     ASSERT_EQ(osdrop_mesh_update_window(mac.mesh, id, &look), OSDROP_OK);
     ASSERT_TRUE(pc.events.wait_for([&] {
@@ -1464,6 +1477,7 @@ TEST(CapiMesh, AWindowIsSharedShownAndGivenBack) {
         EXPECT_EQ(window.app_name, "Xcode");
         EXPECT_EQ(window.grab, grab);
         EXPECT_EQ(window.frames[0], picture);
+        EXPECT_EQ(window.icon, icon);
     }
     EXPECT_EQ(osdrop_mesh_request_window_keyframe(pc.mesh, mac.device_id.data(), id), OSDROP_OK);
     ASSERT_EQ(osdrop_mesh_return_window(pc.mesh, mac.device_id.data(), id,

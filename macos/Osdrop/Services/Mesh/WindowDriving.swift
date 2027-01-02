@@ -18,3 +18,17 @@ protocol WindowDriving: Sendable {
     func setWindowCursor(_ id: UInt32, _ kind: WindowCursorKind) async throws(CoreError)
     func closeWindow(_ id: UInt32, _ reason: WindowCloseReason) async throws(CoreError)
 }
+
+/// Windows of other computers on this Mac, as the app drives them. The commands return at once and
+/// do nothing for a window that ended.
+protocol ShownWindowDriving: Sendable {
+    var shownWindowEvents: AsyncStream<ShownWindowEvent> { get }
+    var windowFrames: WindowFrameFeed { get }
+    func returnWindow(_ window: ShownWindowID, _ reason: ShownWindowReturn)
+    func requestWindowKeyframe(_ window: ShownWindowID)
+    func setWindowPresence(_ window: ShownWindowID, _ presence: WindowPresence)
+    /// `age`: how long ago it happened.
+    func windowInput(_ window: ShownWindowID, _ input: ControlInput, ageMicroseconds age: UInt64)
+    /// In points of the window's owner.
+    func resizeWindow(_ window: ShownWindowID, width: Int, height: Int)
+}

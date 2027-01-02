@@ -61,6 +61,7 @@ enum class ControlType : std::uint8_t {
     WindowScroll = 0x69,
     WindowCursor = 0x6A,
     WindowResize = 0x6B,
+    WindowIcon = 0x6C,
 };
 
 enum class Platform : std::uint8_t { MacOS = 1, Windows = 2, Android = 3, IOS = 4 };
@@ -591,6 +592,14 @@ struct WindowResize {
     bool operator==(const WindowResize&) const = default;
 };
 
+/// The icon of the window's app, for the viewer's task switcher: a PNG image.
+struct WindowIcon {
+    static constexpr ControlType kType = ControlType::WindowIcon;
+    std::uint32_t window_id = 0;
+    std::vector<std::uint8_t> png;
+    bool operator==(const WindowIcon&) const = default;
+};
+
 struct AnnouncedFormat {
     ClipboardFormat format = ClipboardFormat::PlainText;
     std::uint64_t byte_count = 0;
@@ -611,7 +620,7 @@ using ControlMessage =
                  LocalTakeover, DragProbe, DragOffer, DragResult, WindowDragOffer, WindowDragTaken,
                  WindowDragHeld, ClipboardAnnounce, SendOffer, SendResult, WindowOpen, WindowUpdate,
                  WindowClose, WindowReturn, KeyframeRequest, VideoNack, WindowPresence, WindowKey,
-                 WindowButton, WindowScroll, WindowCursor, WindowResize>;
+                 WindowButton, WindowScroll, WindowCursor, WindowResize, WindowIcon>;
 
 [[nodiscard]] ControlType type_of(const ControlMessage& message);
 

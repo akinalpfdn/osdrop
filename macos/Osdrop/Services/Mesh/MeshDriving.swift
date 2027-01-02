@@ -46,7 +46,7 @@ protocol TransferDriving: Sendable {
 
 /// The mesh as the app drives it. Core's commands wait for its I/O thread, so the real one runs
 /// them on an actor, off the main thread.
-protocol MeshDriving: ControlDriving, TransferDriving, WindowDriving {
+protocol MeshDriving: ControlDriving, TransferDriving, WindowDriving, ShownWindowDriving {
     var events: AsyncStream<MeshEvent> { get }
     var deviceID: DeviceID { get }
     var listenPort: UInt16 { get }
@@ -86,6 +86,8 @@ actor CoreMesh: MeshDriving {
     nonisolated let events: AsyncStream<MeshEvent>
     nonisolated let control: AsyncStream<ControlEvent>
     nonisolated let windowEvents: AsyncStream<WindowEvent>
+    nonisolated let shownWindowEvents: AsyncStream<ShownWindowEvent>
+    nonisolated let windowFrames: WindowFrameFeed
     nonisolated let transferWatch: any TransferFollowing
     nonisolated let deviceID: DeviceID
     nonisolated let listenPort: UInt16
@@ -97,6 +99,8 @@ actor CoreMesh: MeshDriving {
         events = mesh.events
         control = mesh.control
         windowEvents = mesh.windows
+        shownWindowEvents = mesh.shownWindows
+        windowFrames = mesh.windowFrames
         transferWatch = mesh.transfers
         deviceID = mesh.deviceID
         listenPort = mesh.listenPort
@@ -243,6 +247,44 @@ actor CoreMesh: MeshDriving {
             try mesh.sendWindowFrame(id, frame)
         } catch {
             Log.windows.error("A frame was not sent: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    // These two wait for core's I/O thread, and the decoder's thread or the main one may ask.
+    nonisolated func returnWindow(_ window: ShownWindowID, _ reason: ShownWindowReturn) {
+        Task { await self.giveBack(window, reason) }
+    }
+
+    nonisolated func requestWindowKeyframe(_ window: ShownWindowID) {
+        Task { await self.askForKeyframe(window) }
+    }
+
+    private func giveBack(_ window: ShownWindowID, _ reason: ShownWindowReturn) {
+        reportShown { () throws(CoreError) in try mesh.returnWindow(window, reason) }
+    }
+
+    private func askForKeyframe(_ window: ShownWindowID) {
+        reportShown { () throws(CoreError) in try mesh.requestWindowKeyframe(window) }
+    }
+
+    nonisolated func setWindowPresence(_ window: ShownWindowID, _ presence: WindowPresence) {
+        reportShown { () throws(CoreError) in try mesh.setWindowPresence(window, presence) }
+    }
+
+    nonisolated func windowInput(_ window: ShownWindowID, _ input: ControlInput, ageMicroseconds age: UInt64) {
+        reportShown { () throws(CoreError) in try mesh.windowInput(window, input, ageMicroseconds: age) }
+    }
+
+    nonisolated func resizeWindow(_ window: ShownWindowID, width: Int, height: Int) {
+        reportShown { () throws(CoreError) in try mesh.resizeWindow(window, width: width, height: height) }
+    }
+
+    private nonisolated func reportShown(_ command: () throws(CoreError) -> Void) {
+        do throws(CoreError) {
+            try command()
+        } catch {
+            // Usually it ended on the other side at the same moment.
+            Log.windows.info("A shown window's command failed: \(String(describing: error), privacy: .public)")
         }
     }
 

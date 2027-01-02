@@ -56,7 +56,8 @@ extension GroupServices {
             clipboard: ClipboardServices(
                 makePasteboard: { GeneralPasteboard() }, staging: ClipboardStaging(),
                 converter: BitmapImageConverter()),
-            input: .system(preferences: settings), windows: .system(), notifier: UserNotificationNotifier())
+            input: .system(preferences: settings), windows: .system(), shownWindows: .system(),
+            notifier: UserNotificationNotifier())
     }
 }
 
@@ -75,6 +76,14 @@ extension WindowServices {
             drags: WindowDragServices(
                 makeWatcher: { WindowServerDragWatcher() },
                 cursorLocation: { CGEventInjector.currentCursorLocation() }))
+    }
+}
+
+extension ShownWindowServices {
+    static func system() -> ShownWindowServices {
+        ShownWindowServices(
+            makeWindow: { look, appName, link in PictureWindow(look, appName: appName, link: link) },
+            decoders: VideoToolboxDecoderFactory(), makeDock: { AppDock() })
     }
 }
 

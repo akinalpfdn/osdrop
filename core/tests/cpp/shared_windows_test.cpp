@@ -458,6 +458,27 @@ TEST_F(WindowInputTest, ASilentViewerHoldsNothingAndContinuesWhenItIsBack) {
     EXPECT_EQ(after.back(), "key 5") << "the window still has the keyboard";
 }
 
+TEST_F(WindowInputTest, TheIconReachesTheViewerOfTheWindowOnly) {
+    std::vector<std::uint8_t> png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13,
+                                  'I',  'H', 'D', 'R', 0,    0,    0,    64,   0, 0, 0, 64};
+    png.resize(5'000, 7);
+    ASSERT_TRUE(owner().windows->set_icon(id, png).has_value());
+    owner().mesh.flush(network.now);
+    settle();
+    EXPECT_EQ(viewer().windows_observer.icons, (std::vector<std::vector<std::uint8_t>>{png}));
+
+    EXPECT_FALSE(owner().windows->set_icon(id, {1, 2, 3}).has_value()) << "not an image";
+    EXPECT_FALSE(owner().windows->set_icon(id + 1, png).has_value());
+    ASSERT_TRUE(
+        viewer()
+            .windows->return_window(shown_id(id), protocol::WindowReturnReason::ClosedByUser)
+            .has_value());
+    ASSERT_TRUE(owner().windows->set_icon(id, png).has_value()) << "on its way";
+    owner().mesh.flush(network.now);
+    settle();
+    EXPECT_EQ(viewer().windows_observer.icons.size(), 1U);
+}
+
 TEST_F(WindowInputTest, TheCursorKindIsSentWhenItChanges) {
     for (const auto kind :
          {protocol::CursorKind::Text, protocol::CursorKind::Text, protocol::CursorKind::Arrow}) {

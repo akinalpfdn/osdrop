@@ -45,4 +45,25 @@ struct AnnexBTests {
             try [UInt8]().withUnsafeBytes { try AnnexB.fromLengthPrefixed($0, lengthSize: 3) }
         }
     }
+
+    @Test("Units are found behind short and long start codes, also ones with zeros inside")
+    func splitsUnits() throws {
+        let data = Data([0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 0, 0, 3, 1, 9])
+        let units = try AnnexB.nalUnits(in: data)
+        #expect(units == [Data([0x67, 1, 2]), Data([0x68, 1]), Data([0x65, 0, 0, 3, 1, 9])])
+        #expect(units.map(AnnexB.type(of:)) == [7, 8, 5])
+        #expect(AnnexB.lengthPrefixedSlices(units) == Data([0, 0, 0, 6, 0x65, 0, 0, 3, 1, 9]))
+        // A slice of a larger buffer does not start at index 0.
+        #expect(try AnnexB.nalUnits(in: data.dropFirst(7)) == Array(units.dropFirst()))
+    }
+
+    @Test(
+        "A buffer that is not Annex B has no units",
+        arguments: [
+            ([] as [UInt8], AnnexB.ConversionError.truncated), ([1, 2, 3], .truncated),
+            ([9, 0, 0, 1, 0x65], .truncated), ([0, 0, 1], .emptyUnit), ([0, 0, 1, 0, 0, 1, 0x65], .emptyUnit),
+        ])
+    func rejectsOtherBuffers(_ bytes: [UInt8], _ expected: AnnexB.ConversionError) {
+        #expect(throws: expected) { try AnnexB.nalUnits(in: Data(bytes)) }
+    }
 }

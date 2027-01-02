@@ -66,6 +66,13 @@ enum Theme {
         static let releaseSize: CGFloat = 64
     }
 
+    /// A window of another computer, drawn with AppKit.
+    enum PictureWindow {
+        /// Around a picture of another shape, and before the first one.
+        static let background = NSColor.black
+        static let smallestContent = CGSize(width: 240, height: 120)
+    }
+
     /// The arrangement editor: every member's monitors to scale.
     enum Arrangement {
         static let canvasHeight: CGFloat = 260

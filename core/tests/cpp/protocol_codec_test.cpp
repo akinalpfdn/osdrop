@@ -34,6 +34,19 @@ Id id(std::uint8_t seed) {
     return value;
 }
 
+/// The start of a PNG image of this size, filled up to `bytes`.
+std::vector<std::uint8_t> icon(std::uint32_t width, std::uint32_t height, std::size_t bytes) {
+    std::vector<std::uint8_t> png{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
+                                  0,    0,   0,   13,  'I',  'H',  'D',  'R'};
+    for (const std::uint32_t side : {width, height}) {
+        for (const unsigned shift : {24U, 16U, 8U, 0U}) {
+            png.push_back(static_cast<std::uint8_t>(side >> shift));
+        }
+    }
+    png.resize(bytes);
+    return png;
+}
+
 std::vector<ControlMessage> boundary_messages() {
     std::vector<protocol::RosterMember> members;
     for (std::uint8_t i = 0; i < protocol::kMaxMembers; ++i) {
@@ -197,6 +210,7 @@ std::vector<ControlMessage> boundary_messages() {
                                .y = -kEdge},
         protocol::WindowCursor{.window_id = 1, .kind = protocol::CursorKind::Wait},
         protocol::WindowResize{.window_id = 1, .width = 1, .height = 8192},
+        protocol::WindowIcon{.window_id = 1, .png = icon(256, 256, protocol::kMaxIconBytes)},
     };
 }
 
@@ -228,6 +242,12 @@ TEST(ControlCodec, EncoderRefusesWhatTheDecoderWouldReject) {
     EXPECT_EQ(encode_error(protocol::HandshakeMessage{.step = 1, .payload = {}}),
               Error::ValueOutOfRange);
     EXPECT_EQ(encode_error(protocol::Capabilities{.features = 1U << 6U}), Error::ValueOutOfRange);
+    for (const auto& png :
+         {icon(0, 16, 64), icon(16, 257, 64), icon(16, 16, 23),
+          icon(16, 16, protocol::kMaxIconBytes + 1), std::vector<std::uint8_t>(64)}) {
+        EXPECT_EQ(encode_error(protocol::WindowIcon{.window_id = 1, .png = png}),
+                  Error::ValueOutOfRange);
+    }
     EXPECT_EQ(encode_error(protocol::WindowPresence{.window_id = 1, .modifiers = 1}),
               Error::ValueOutOfRange)
         << "modifiers without the keyboard";

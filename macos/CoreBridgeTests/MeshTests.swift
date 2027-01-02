@@ -269,13 +269,14 @@ struct MeshTests {
         let mac = try Mesh(Mesh.Configuration(identity: try DeviceIdentity.generate(), name: "Mac"))
         let other = try Mesh(
             Mesh.Configuration(
-                identity: try DeviceIdentity.generate(), name: "Other", features: [.all, .windows]))
+                identity: try DeviceIdentity.generate(), name: "Other"))
         let macEvents = Self.listen(to: mac)
         let otherEvents = Self.listen(to: other)
         let windowEvents = Self.record(mac.windows)
+        let shownEvents = Self.record(other.shownWindows)
         let look = WindowLook(pixelWidth: 640, pixelHeight: 480, scalePercent: 200, title: "main.swift")
         #expect(throws: CoreError.invalidState) {
-            try mac.shareWindow(look, appName: "Xcode", with: other.deviceID)
+            try mac.shareWindow(look, appName: "Xcode", grab: nil, with: other.deviceID)
         }
 
         let connection = try other.pair(host: "127.0.0.1", port: mac.listenPort)
@@ -291,7 +292,7 @@ struct MeshTests {
                 }
             })
 
-        let id = try mac.shareWindow(look, appName: "Xcode", with: other.deviceID)
+        let id = try mac.shareWindow(look, appName: "Xcode", grab: nil, with: other.deviceID)
         #expect(await windowEvents.wait { $0.contains(.keyframeNeeded(id)) }, "the other computer opened it")
         try mac.sendWindowFrame(
             id, WindowFrame(data: Data(repeating: 1, count: 5_000), isKeyframe: true, captureTimeMicroseconds: 1))
@@ -299,6 +300,30 @@ struct MeshTests {
         try mac.setWindowCursor(id, .text)
         #expect(throws: CoreError.invalidArgument) {
             try mac.sendWindowFrame(id, WindowFrame(data: Data(), isKeyframe: true, captureTimeMicroseconds: 1))
+        }
+
+        // The other computer's side of the same window.
+        let shown = ShownWindowID(owner: mac.deviceID, id: id)
+        #expect(await shownEvents.wait { $0.contains(.cursor(shown, .text)) })
+        #expect(await shownEvents.events.first == .opened(shown, look, appName: "Xcode"))
+        let (frames, sink) = AsyncStream.makeStream(of: WindowFrame.self)
+        _ = other.windowFrames.connect(shown) { sink.yield($0) }
+        // Core repairs the last frame or asks for another; a keyframe follows either way.
+        try other.requestWindowKeyframe(shown)
+        #expect(await frames.first { _ in true }?.isKeyframe == true)
+        let picture = WindowFrame(data: Data(repeating: 2, count: 4_000), isKeyframe: true, captureTimeMicroseconds: 2)
+        try mac.sendWindowFrame(id, picture)
+        #expect(await frames.first { $0.data == picture.data } == picture)
+
+        try other.setWindowPresence(shown, WindowPresence(hovered: true, keyboard: true))
+        try other.windowInput(shown, .key(page: 7, usage: 4, action: 1), ageMicroseconds: 0)
+        try other.resizeWindow(shown, width: 800, height: 600)
+        #expect(await windowEvents.wait { $0.contains(.resize(id, width: 800, height: 600)) })
+        let arrived = await windowEvents.events
+        #expect(arrived.contains(.presence(id, hovered: true, keyboard: true)))
+        #expect(arrived.contains(.input(id, .key(page: 7, usage: 4, action: 1))))
+        #expect(throws: CoreError.notFound) {
+            try other.returnWindow(ShownWindowID(owner: mac.deviceID, id: id + 1), .closedByUser)
         }
 
         other.closeAll(sleeping: false)

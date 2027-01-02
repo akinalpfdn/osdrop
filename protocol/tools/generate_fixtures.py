@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 import sys
 import unicodedata
+import zlib
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -277,6 +278,16 @@ def window_button(button: int = 0, action: int = 1, click_count: int = 1, window
     return control(0x68, u32(window_id) + u8(button) + u8(action) + u8(click_count) + u8(reserved) + coords(x, y))
 
 
+def png_start(width: int = 32, height: int = 32) -> bytes:
+    """The signature and first chunk of a PNG image; codecs look no further."""
+    chunk = b"IHDR" + struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + chunk + struct.pack(">I", zlib.crc32(chunk))
+
+
+def window_icon(png: bytes) -> bytes:
+    return control(0x6C, u32(3) + u16(len(png)) + b"\x00\x00" + png)
+
+
 def window_scroll(unit: int = 1, phase: int = 0, momentum: int = 0, window_id: int = 3, reserved: int = 0) -> bytes:
     return control(0x69, u32(window_id) + u8(unit) + u8(phase) + u8(momentum) + u8(reserved) + i32(0) + i32(-256)
                    + coords(8_000, 6_400))
@@ -436,6 +447,9 @@ def control_fixtures() -> list[Fixture]:
                 control(0x6B, u32(3) + u16(960) + u16(1009))),
         Fixture("control/window_cursor_wait.bin", "control", v, 0x6A, "the last cursor kind",
                 control(0x6A, u32(3) + u8(13))),
+        Fixture("control/window_icon.bin", "control", v, 0x6C, "an icon of 32 by 32 pixels", window_icon(png_start())),
+        Fixture("control/window_icon_largest.bin", "control", v, 0x6C, "the largest icon",
+                window_icon(png_start(256, 256).ljust(32_768, b"\x00"))),
         Fixture("control/clipboard_text_image.bin", "control", v, 0x40, "text, HTML and an image",
                 clipboard([clip_format(1, 1_204), clip_format(3, 5_310), clip_format(4, 2_400_000)])),
         Fixture("control/clipboard_all_formats.bin", "control", v, 0x40, "every format",
@@ -808,6 +822,15 @@ def control_fixtures() -> list[Fixture]:
                 control(0x6B, u32(3) + u16(900) + u16(8193))),
         Fixture("malformed/window_cursor_14.bin", "control", e, VALUE_OUT_OF_RANGE, "cursor kind 14",
                 control(0x6A, u32(3) + u8(14))),
+        Fixture("malformed/window_icon_not_png.bin", "control", e, VALUE_OUT_OF_RANGE, "a JPEG image",
+                window_icon(b"\xFF\xD8\xFF\xE0".ljust(64, b"\x00"))),
+        Fixture("malformed/window_icon_empty.bin", "control", e, VALUE_OUT_OF_RANGE, "no image", window_icon(b"")),
+        Fixture("malformed/window_icon_side_257.bin", "control", e, VALUE_OUT_OF_RANGE, "257 pixels high",
+                window_icon(png_start(32, 257))),
+        Fixture("malformed/window_icon_too_large.bin", "control", e, VALUE_OUT_OF_RANGE, "32769 bytes",
+                window_icon(png_start().ljust(32_769, b"\x00"))),
+        Fixture("malformed/window_icon_cut.bin", "control", e, TRUNCATED, "image cut short",
+                window_icon(png_start())[:-1]),
 
         # ClipboardAnnounce.
         Fixture("malformed/clipboard_id_0.bin", "control", e, VALUE_OUT_OF_RANGE, "clip_id 0",

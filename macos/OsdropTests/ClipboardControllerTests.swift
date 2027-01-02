@@ -268,7 +268,7 @@ private final class ClipboardFixture {
 }
 
 /// Records the clipboard's commands; results are delivered by the tests as mesh events.
-private final class ClipboardMesh: MeshDriving, @unchecked Sendable {
+private final class ClipboardMesh: MeshDriving, ShowingNoWindows, @unchecked Sendable {
     func windowDragStarted() {}
     func windowDragStopped() {}
     func shareWindow(

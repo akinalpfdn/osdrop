@@ -224,9 +224,9 @@ what was dropped on a phone's corner.
 
 ## Shared windows
 
-Phases 24 to 26, in progress. A Mac sends a window from its menu or by dragging it, and a PC shows it
-and sends its input back. A PC sends one from its tray panel. Only computers that can show windows
-announce the feature, which the Mac does not do yet, so a PC offers this for other PCs only.
+Phases 24 to 26, in progress. A Mac sends a window from its menu or by dragging it, a PC from its tray
+panel, and a Mac or a PC shows it and sends its input back. Computers that can show windows announce
+the feature, and only those are offered them.
 
 - **Layer** (`core/src/window`). `SharedWindows` is both parts of every computer: the owner, where
   the app runs, and the viewer, which shows the window. It numbers windows, keeps their look, carries
@@ -267,6 +267,21 @@ announce the feature, which the Mac does not do yet, so a PC offers this for oth
   picture stops, the virtual display takes other modes, the window fills it, and a new picture starts
   with a keyframe. If the app keeps a size of its own, the stage takes that one. Sizes that arrive
   meanwhile wait, and only the last one counts.
+- **Mac, showing** (`Features/Windows`). `ShownWindowsController` opens a `PictureWindow` for each:
+  an ordinary window as many points large as on its own computer, in front without taking the
+  keyboard. `PictureInput` turns its mouse and keyboard into input for the picture, and
+  `PictureSizing` says which size to ask the owner for once the user is done resizing, zooming or
+  tiling; the window follows the size its owner answers with. Keys are taken before the app's menu
+  sees them, because ⌘ shortcuts are meant for the other computer and macOS tells no window of a key
+  that comes up while ⌘ is held. ⌘Q and the close button give the window back.
+- **Mac, the picture shown.** `WindowFrameFeed` hands frames over on core's thread, `ShownPicture`
+  decodes them with VideoToolbox on a queue per window, and `RendererSink` shows each at once in an
+  `AVSampleBufferDisplayLayer`; the main thread takes no part. The last one stays until the next
+  comes, also while the owner resizes the window. After several frames in a row that could not be
+  decoded the window goes back.
+- **Mac, in the Dock.** Osdrop has no Dock icon. While it shows windows it gets one (`AppDock`), so
+  that they are found in ⌘Tab, with the icon of the app used last. The owner sends that icon as a
+  PNG image (WindowIcon); until it comes the icon is Osdrop's.
 - **Windows, showing** (`windows/engine/src/shown`). `WindowHost` owns a thread with a message loop
   and a `PictureWindow` per window: an ordinary, per-monitor DPI aware window as large as on the Mac,
   in front without taking the keyboard. Its messages go through the portable `WindowView`

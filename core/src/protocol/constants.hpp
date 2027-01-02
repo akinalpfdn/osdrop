@@ -63,5 +63,7 @@ inline constexpr std::uint16_t kMaxWindowGrab = 1000;
 inline constexpr std::uint16_t kMinScalePercent = 100;
 inline constexpr std::uint16_t kMaxScalePercent = 500;
 inline constexpr std::size_t kMaxTitleBytes = 255;
+inline constexpr std::size_t kMaxIconBytes = 32768;
+inline constexpr std::uint32_t kMaxIconSide = 256; // in pixels
 
 } // namespace osdrop::protocol

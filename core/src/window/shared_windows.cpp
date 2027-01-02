@@ -342,6 +342,19 @@ Status<Error> SharedWindows::set_cursor(std::uint32_t window_id, protocol::Curso
     return Status<Error>::ok();
 }
 
+Status<Error> SharedWindows::set_icon(std::uint32_t window_id, std::vector<std::uint8_t> png) {
+    const auto window = shared_.find(window_id);
+    if (window == shared_.end()) {
+        return Status<Error>::failure(Error::NotFound);
+    }
+    protocol::WindowIcon icon{.window_id = window_id, .png = std::move(png)};
+    if (const auto encoded = protocol::encode_control(icon); !encoded) {
+        return Status<Error>::failure(encoded.error());
+    }
+    send_message(window->second.device, std::move(icon));
+    return Status<Error>::ok();
+}
+
 // Input into a shared window. What goes down is recorded, and every way out releases it.
 
 void SharedWindows::set_controllers(const std::set<DeviceId>& devices) {
@@ -655,6 +668,13 @@ void SharedWindows::receive_cursor(const DeviceId& device, const protocol::Windo
     }
 }
 
+void SharedWindows::receive_icon(const DeviceId& device, const protocol::WindowIcon& icon) {
+    const ShownWindowId id{.owner = device, .window_id = icon.window_id};
+    if (shown_.contains(id)) {
+        observer_.on_window_icon(id, icon.png);
+    }
+}
+
 void SharedWindows::receive_close(const DeviceId& device, const protocol::WindowClose& close) {
     const ShownWindowId id{.owner = device, .window_id = close.window_id};
     if (shown_.erase(id) != 0) {
@@ -757,6 +777,10 @@ bool SharedWindows::handle(const DeviceId& device, const protocol::ControlMessag
                           },
                           [&](const protocol::WindowCursor& m) {
                               receive_cursor(device, m);
+                              return true;
+                          },
+                          [&](const protocol::WindowIcon& m) {
+                              receive_icon(device, m);
                               return true;
                           },
                           [](const auto& /*other*/) { return false; },

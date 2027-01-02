@@ -1032,3 +1032,28 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** Windows or a graphics driver does not take the arrangement, or the short movement disturbs.
 
 ---
+
+## 2027-01-02 — The Mac shows windows of other computers as ordinary windows, with Osplay's decoder
+**Chosen:** One `NSWindow` per window, whose picture is decoded with VideoToolbox and shown in an `AVSampleBufferDisplayLayer` away from the main thread. The decoder, the renderer and the reading of H.264 units are copied from Osplay commit `06d3c1d7269f7d8c8568d9702e63147641b54a82`. Changed in the copy: after a frame that failed, the next keyframe gets a new decoding session; the picture's size is checked before a session is made; start codes are found with `memchr`; the last frame is kept and shown again when macOS dropped it.
+**Alternatives:** Drawing with Metal; `AVSampleBufferDisplayLayer` decoding by itself.
+**Why:** The path is in use in Osplay. A window that stands still sends no frames, so the last one has to be at hand here. Osplay keeps a session that failed when the stream's parameters stay the same; whether that session can work again is not documented (not measured, and not changed there).
+**Trade-offs:** How the layer scales a picture that does not match the display's pixels, as on a screen that is not Retina, is macOS' choice.
+**Revisit if:** The picture is not sharp enough on an external monitor.
+
+---
+
+## 2027-01-02 — A shown window brings Osdrop into the Dock, with the app's own icon
+**Chosen:** User decision: the icon of the app on the other computer. Osdrop has a Dock icon while it shows windows, and the owner sends the app's icon in a new message, WindowIcon (PNG, at most 32 KB and 256 pixels a side).
+**Alternatives:** Osdrop's own icon in the Dock; no Dock icon, which leaves the windows out of ⌘Tab.
+**Why:** A window on a Mac has no icon; the Dock and ⌘Tab have. A Mac without the PC's app has no icon for it, so it has to travel.
+**Trade-offs:** One process has one icon: with several windows it is the one used last, and the name next to it stays Osdrop. The image comes from another computer and is decoded by ImageIO after its type and size were checked.
+**Revisit if:** Several windows at once turn out to be common; a helper process per window would give each its own icon and name.
+
+---
+
+## 2027-01-02 — ⌘Q in a shown window gives it back
+**Chosen:** While a window of another computer has the keyboard, every key goes there except ⌘Q, which gives the window back, as Alt+F4 does on a PC.
+**Alternatives:** Sending ⌘Q on (Ctrl+Q on a PC); letting the Mac quit Osdrop; keeping the Mac's own ⌘W, ⌘H and ⌘M.
+**Why:** ⌘Q means "close this app", and the app the user sees is the window. Quitting Osdrop would end every connection. ⌘W, ⌘H and ⌘M have meanings of their own in the other computer's apps.
+**Trade-offs:** An app that uses Ctrl+Q does not get it from a Mac. The window is minimised with its button only.
+**Revisit if:** Users miss the Mac's own window shortcuts.

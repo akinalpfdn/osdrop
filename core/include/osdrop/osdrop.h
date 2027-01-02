@@ -627,6 +627,10 @@ typedef struct osdrop_mesh_callbacks {
     /* The cursor to show over the window: an osdrop_cursor_kind. */
     void (*window_cursor)(void* context, const uint8_t* device_id, uint32_t window_id,
                           uint8_t kind);
+    /* The icon of the window's app: a PNG image of at most 256 pixels a side, unchecked beyond its
+     * size; valid during the call. It comes after window_opened, or never. */
+    void (*window_icon)(void* context, const uint8_t* device_id, uint32_t window_id,
+                        const uint8_t* png, size_t size);
     /* The window's next frame, in order; its data is valid during the call only. */
     void (*window_frame)(void* context, const uint8_t* device_id, uint32_t window_id,
                          const osdrop_video_frame* frame);
@@ -954,6 +958,10 @@ osdrop_result osdrop_mesh_close_window(osdrop_mesh* mesh, uint32_t window_id,
 /* The cursor the app shows over the window; call it whenever it may have changed. */
 osdrop_result osdrop_mesh_set_window_cursor(osdrop_mesh* mesh, uint32_t window_id,
                                             osdrop_cursor_kind kind);
+/* The icon of the window's app, once after sharing it: a PNG image of at most 32768 bytes and 256
+ * pixels a side, otherwise VALUE_OUT_OF_RANGE. */
+osdrop_result osdrop_mesh_set_window_icon(osdrop_mesh* mesh, uint32_t window_id, const uint8_t* png,
+                                          size_t size);
 /*
  * On the computer that shows the window: its input. osdrop_mesh_set_window_presence reports the
  * cursor and keyboard whenever they, or Caps Lock, change; osdrop_mesh_window_input an event

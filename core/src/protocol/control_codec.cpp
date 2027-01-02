@@ -3,9 +3,12 @@
 #include "protocol/wire.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -333,6 +336,31 @@ Check validate(const WindowCursor& m) {
 Check validate(const WindowResize& m) {
     return range(m.window_id != 0 && in_range(m.width, 1, kMaxWindowPixels) &&
                  in_range(m.height, 1, kMaxWindowPixels));
+}
+
+/// Whether the bytes begin as a PNG image of an icon's size: its signature and then its first
+/// chunk, which holds the size. The rest is for the platform's own reader.
+bool is_icon(std::span<const std::uint8_t> png) {
+    constexpr std::array<std::uint8_t, 16> kStart{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n',
+                                                  0,    0,   0,   13,  'I',  'H',  'D',  'R'};
+    constexpr std::size_t kSizeEnd = kStart.size() + 8;
+    if (png.size() < kSizeEnd || png.size() > kMaxIconBytes ||
+        !std::ranges::equal(png.first(kStart.size()), kStart)) {
+        return false;
+    }
+    const auto side = [&](std::size_t offset) { // big-endian, unlike the protocol
+        std::uint32_t value = 0;
+        for (const std::uint8_t byte : png.subspan(offset, 4)) {
+            value = value << 8U | byte;
+        }
+        return value;
+    };
+    return in_range(side(kStart.size()), 1, kMaxIconSide) &&
+           in_range(side(kStart.size() + 4), 1, kMaxIconSide);
+}
+
+Check validate(const WindowIcon& m) {
+    return range(m.window_id != 0 && is_icon(m.png));
 }
 
 // --- Decoding ------------------------------------------------------------------------------------
@@ -824,6 +852,18 @@ Decoded read_window_cursor(BodyReader& b) {
     return finish(b, m);
 }
 
+Decoded read_window_icon(BodyReader& b) {
+    WindowIcon m;
+    Reader& r = b.raw();
+    std::uint16_t size = 0;
+    std::span<const std::uint8_t> png;
+    if (!r.u32(m.window_id) || !r.u16(size) || !b.reserved(2) || !r.bytes(size, png)) {
+        return decode_failure(Error::Truncated);
+    }
+    m.png.assign(png.begin(), png.end());
+    return finish(b, std::move(m));
+}
+
 Decoded read_body(std::uint8_t type, BodyReader& b) {
     switch (static_cast<ControlType>(type)) {
     case ControlType::Hello:
@@ -912,6 +952,8 @@ Decoded read_body(std::uint8_t type, BodyReader& b) {
         return read_window_cursor(b);
     case ControlType::WindowResize:
         return read_window_resize(b);
+    case ControlType::WindowIcon:
+        return read_window_icon(b);
     }
     return decode_failure(Error::UnknownType);
 }
@@ -1191,6 +1233,12 @@ void write_body(Writer& w, const ControlMessage& message) {
                        w.u32(m.window_id);
                        w.u16(m.width);
                        w.u16(m.height);
+                   },
+                   [&](const WindowIcon& m) {
+                       w.u32(m.window_id);
+                       w.u16(static_cast<std::uint16_t>(m.png.size()));
+                       write_reserved(w, 2);
+                       w.bytes(m.png);
                    },
                    [&](const ClipboardAnnounce& m) {
                        w.u64(m.clip_id);

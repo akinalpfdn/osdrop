@@ -176,6 +176,19 @@ enum Tunables {
         static let followInterval: Duration = .milliseconds(16)
     }
 
+    /// Windows of other computers shown on this Mac (DEVPLAN Phase 26).
+    enum ShownWindows {
+        /// Zooming, tiling and full screen change a window's size in steps: the other computer is
+        /// asked for the last one, this long after it.
+        static let resizeSettle: Duration = .milliseconds(200)
+        /// After this many frames in a row that could not be decoded, the window goes back.
+        static let decodeFailures = 5
+        /// Pictures with a longer side than the protocol allows are refused.
+        static let largestPictureSide = 8192
+        /// The largest side of an app's icon from another computer, in pixels.
+        static let largestIconSide = 256
+    }
+
     enum VirtualDisplay {
         static let pixelWidthRange = 640...7680
         static let pixelHeightRange = 480...4320

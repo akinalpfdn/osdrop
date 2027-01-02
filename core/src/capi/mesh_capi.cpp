@@ -659,6 +659,13 @@ public:
                                      static_cast<std::uint8_t>(kind));
         }
     }
+    void on_window_icon(const window::ShownWindowId& id,
+                        std::span<const std::uint8_t> png) override {
+        if (callbacks_.window_icon != nullptr) {
+            callbacks_.window_icon(callbacks_.context, id.owner.data(), id.window_id, png.data(),
+                                   png.size());
+        }
+    }
     void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
                           const std::string& app_name, std::optional<std::uint16_t> grab) override {
         if (callbacks_.window_opened != nullptr) {
@@ -1798,6 +1805,19 @@ osdrop_result osdrop_mesh_set_window_cursor(osdrop_mesh* mesh, uint32_t window_i
     }
     return on_windows(*mesh, [&](window::SharedWindows& windows) {
         return windows.set_cursor(window_id, static_cast<protocol::CursorKind>(kind));
+    });
+}
+
+osdrop_result osdrop_mesh_set_window_icon(osdrop_mesh* mesh, uint32_t window_id, const uint8_t* png,
+                                          size_t size) {
+    if (mesh == nullptr || png == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    if (size > protocol::kMaxIconBytes) {
+        return OSDROP_ERROR_VALUE_OUT_OF_RANGE;
+    }
+    return on_windows(*mesh, [&](window::SharedWindows& windows) {
+        return windows.set_icon(window_id, std::vector<std::uint8_t>(png, png + size));
     });
 }
 

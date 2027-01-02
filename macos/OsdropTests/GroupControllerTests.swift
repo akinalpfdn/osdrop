@@ -259,8 +259,10 @@ struct GroupControllerTests {
     func windowViewersFollowTheirFeatures() async throws {
         let controller = fixture.start()
         fixture.mesh.send(
-            .peerConnected(GroupFixture.peer(GroupFixture.pc, name: "PC"), features: [.all, .windows]))
-        fixture.mesh.send(.peerConnected(GroupFixture.peer(GroupFixture.laptop, name: "Laptop"), features: .all))
+            .peerConnected(GroupFixture.peer(GroupFixture.pc, name: "PC"), features: .all))
+        fixture.mesh.send(
+            .peerConnected(
+                GroupFixture.peer(GroupFixture.laptop, name: "Laptop"), features: .all.subtracting(.windows)))
         try await waitUntil { controller.windowViewers == [GroupFixture.pc] }
         fixture.mesh.send(.peerDisconnected(GroupFixture.pc, reason: nil))
         try await waitUntil { controller.windowViewers.isEmpty }
@@ -303,7 +305,8 @@ final class GroupFixture {
             makeMesh: { configuration throws(CoreError) in
                 if let error = failure.withLock({ $0 })(configuration) { throw error }
                 return mesh
-            }, deviceName: "Test Mac", clipboard: .fake(), input: .fake(), windows: .fake(), notifier: FakeNotifier())
+            }, deviceName: "Test Mac", clipboard: .fake(), input: .fake(), windows: .fake(), shownWindows: .fake(),
+            notifier: FakeNotifier())
         let defaults = UserDefaults(suiteName: "osdrop-tests-\(UUID())") ?? .standard
         let controller = GroupController(
             services: services, screens: screens, settings: AppSettings(defaults: defaults))
@@ -335,7 +338,7 @@ final class GroupFixture {
     }
 }
 
-final class FakeMesh: MeshDriving, @unchecked Sendable {
+final class FakeMesh: MeshDriving, ShowingNoWindows, @unchecked Sendable {
     enum Call: Equatable {
         case pair(host: String, port: UInt16)
         case confirm(UInt64, accepted: Bool)

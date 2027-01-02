@@ -40,6 +40,9 @@ public final class Mesh: Sendable {
     public let control: AsyncStream<ControlEvent>
     /// The windows this computer shares, apart from the others for the same reason.
     public let windows: AsyncStream<WindowEvent>
+    /// The windows other members show here, and their frames without the main thread.
+    public let shownWindows: AsyncStream<ShownWindowEvent>
+    public let windowFrames: WindowFrameFeed
     /// Transfers by their ID, followed without the main thread.
     public let transfers: TransferWatch
     public let deviceID: DeviceID
@@ -55,10 +58,12 @@ public final class Mesh: Sendable {
         let (events, continuation) = AsyncStream.makeStream(of: MeshEvent.self)
         let (control, controlContinuation) = AsyncStream.makeStream(of: ControlEvent.self)
         let (windows, windowContinuation) = AsyncStream.makeStream(of: WindowEvent.self)
+        let (shown, shownContinuation) = AsyncStream.makeStream(of: ShownWindowEvent.self)
         let transfers = TransferWatch()
+        let frames = WindowFrameFeed()
         let box = MeshCallbackBox(
             continuation: continuation, control: controlContinuation, windows: windowContinuation,
-            transfers: transfers)
+            shown: shownContinuation, frames: frames, transfers: transfers)
         var created: OpaquePointer?
         let groupState = configuration.groupState ?? []
         let layoutState = configuration.layoutState ?? []
@@ -85,15 +90,11 @@ public final class Mesh: Sendable {
             }
         }
         if let error = CoreError(result: result) {
-            continuation.finish()
-            controlContinuation.finish()
-            windowContinuation.finish()
+            box.finish()
             throw error
         }
         guard let created else {
-            continuation.finish()
-            controlContinuation.finish()
-            windowContinuation.finish()
+            box.finish()
             throw .internalFailure
         }
         var port: UInt16 = 0
@@ -101,6 +102,8 @@ public final class Mesh: Sendable {
         self.events = events
         self.control = control
         self.windows = windows
+        self.shownWindows = shown
+        self.windowFrames = frames
         self.transfers = transfers
         self.box = box
         self.handle = MeshHandle(created)
@@ -110,9 +113,7 @@ public final class Mesh: Sendable {
 
     deinit {
         handle.destroy()
-        box.continuation.finish()
-        box.control.finish()
-        box.windows.finish()
+        box.finish()
     }
 
     /// The group to advertise; `nil` in no group.
@@ -477,16 +478,28 @@ private final class MeshCallbackBox: Sendable {
     let continuation: AsyncStream<MeshEvent>.Continuation
     let control: AsyncStream<ControlEvent>.Continuation
     let windows: AsyncStream<WindowEvent>.Continuation
+    let shown: AsyncStream<ShownWindowEvent>.Continuation
+    let frames: WindowFrameFeed
     let transfers: TransferWatch
 
     init(
         continuation: AsyncStream<MeshEvent>.Continuation, control: AsyncStream<ControlEvent>.Continuation,
-        windows: AsyncStream<WindowEvent>.Continuation, transfers: TransferWatch
+        windows: AsyncStream<WindowEvent>.Continuation, shown: AsyncStream<ShownWindowEvent>.Continuation,
+        frames: WindowFrameFeed, transfers: TransferWatch
     ) {
         self.continuation = continuation
         self.control = control
         self.windows = windows
+        self.shown = shown
+        self.frames = frames
         self.transfers = transfers
+    }
+
+    func finish() {
+        continuation.finish()
+        control.finish()
+        windows.finish()
+        shown.finish()
     }
 
     var callbacks: osdrop_mesh_callbacks {
@@ -671,6 +684,38 @@ private final class MeshCallbackBox: Sendable {
         callbacks.window_input = { context, id, input in
             guard let input = input?.pointee else { return }
             MeshCallbackBox.from(context)?.windows.yield(.input(id, ControlInput(input)))
+        }
+        callbacks.window_opened = { context, owner, id, look, appName, _, _ in
+            guard let owner, let look = look?.pointee, let box = MeshCallbackBox.from(context) else { return }
+            let window = ShownWindowID(owner: deviceID(owner), id: id)
+            box.frames.opened(window)
+            box.shown.yield(.opened(window, WindowLook(look), appName: appName.map { String(cString: $0) } ?? ""))
+        }
+        callbacks.window_updated = { context, owner, id, look in
+            guard let owner, let look = look?.pointee else { return }
+            let window = ShownWindowID(owner: deviceID(owner), id: id)
+            MeshCallbackBox.from(context)?.shown.yield(.updated(window, WindowLook(look)))
+        }
+        callbacks.window_closed = { context, owner, id, _ in
+            guard let owner, let box = MeshCallbackBox.from(context) else { return }
+            let window = ShownWindowID(owner: deviceID(owner), id: id)
+            box.frames.ended(window)
+            box.shown.yield(.closed(window))
+        }
+        callbacks.window_cursor = { context, owner, id, kind in
+            guard let owner else { return }
+            let window = ShownWindowID(owner: deviceID(owner), id: id)
+            MeshCallbackBox.from(context)?.shown.yield(.cursor(window, WindowCursorKind(rawValue: kind) ?? .arrow))
+        }
+        callbacks.window_icon = { context, owner, id, png, size in
+            guard let owner, let png else { return }
+            let window = ShownWindowID(owner: deviceID(owner), id: id)
+            MeshCallbackBox.from(context)?.shown.yield(.icon(window, Data(bytes: png, count: size)))
+        }
+        callbacks.window_frame = { context, owner, id, frame in
+            guard let owner, let frame = frame?.pointee else { return }
+            let window = ShownWindowID(owner: deviceID(owner), id: id)
+            MeshCallbackBox.from(context)?.frames.deliver(WindowFrame(frame), of: window)
         }
         callbacks.send_finished = { context, device, sendID, outcome in
             guard let device else { return }

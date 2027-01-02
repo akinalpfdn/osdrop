@@ -6,10 +6,12 @@ import CoreGraphics
 /// down or up.
 struct EventTranslator {
     var layout: KeyboardPhysicalLayout
-    private var modifiers: ModifierState = []
+    private var modifiers: ModifierState
 
-    init(layout: KeyboardPhysicalLayout) {
+    /// `modifiers`: held before the first event.
+    init(layout: KeyboardPhysicalLayout, modifiers: ModifierState = []) {
         self.layout = layout
+        self.modifiers = modifiers
     }
 
     mutating func translate(_ event: CGEvent) -> [InputEvent] {
@@ -21,7 +23,7 @@ struct EventTranslator {
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             return [.button(button(of: event), isDown: false)]
         case .scrollWheel:
-            return scroll(event)
+            return Self.scroll(event).map { [.scroll($0)] } ?? []
         case .keyDown, .keyUp:
             return key(event)
         case .flagsChanged:
@@ -45,7 +47,8 @@ struct EventTranslator {
         }
     }
 
-    private func scroll(_ event: CGEvent) -> [InputEvent] {
+    /// What a scroll event carries; nil for an empty one.
+    static func scroll(_ event: CGEvent) -> ScrollDelta? {
         let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
         let delta = ScrollDelta(
             x: event.getDoubleValueField(
@@ -56,7 +59,7 @@ struct EventTranslator {
             phase: ScrollPhase(cgValue: event.getIntegerValueField(.scrollWheelEventScrollPhase)),
             momentum: MomentumPhase(cgValue: event.getIntegerValueField(.scrollWheelEventMomentumPhase)))
         let isEmpty = delta.x == 0 && delta.y == 0 && delta.phase == .none && delta.momentum == .none
-        return isEmpty ? [] : [.scroll(delta)]
+        return isEmpty ? nil : delta
     }
 
     private func key(_ event: CGEvent) -> [InputEvent] {

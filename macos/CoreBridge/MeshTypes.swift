@@ -48,9 +48,11 @@ public struct MeshFeatures: OptionSet, Sendable, Hashable {
     public static let dragTarget = MeshFeatures(rawValue: OSDROP_FEATURE_DRAG_TARGET)
     public static let clipboard = MeshFeatures(rawValue: OSDROP_FEATURE_CLIPBOARD)
     public static let files = MeshFeatures(rawValue: OSDROP_FEATURE_FILES)
-    /// Shows windows other members share. Not in `all`: this computer does not yet.
+    /// Shows windows other members share.
     public static let windows = MeshFeatures(rawValue: OSDROP_FEATURE_WINDOWS)
-    public static let all: MeshFeatures = [.takesControl, .dragSource, .dragTarget, .clipboard, .files]
+    public static let all: MeshFeatures = [
+        .takesControl, .dragSource, .dragTarget, .clipboard, .files, .windows,
+    ]
 }
 
 /// A computer as its Hello and handshake describe it.

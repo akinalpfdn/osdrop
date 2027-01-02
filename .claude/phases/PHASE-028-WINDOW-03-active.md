@@ -9,9 +9,11 @@ A window of a Windows app is dragged to the Mac and used from there.
 ## Tasks
 - [x] Osplay's signed Virtual Display Driver bundled with the installer, and its device control moved into `OsdropService` behind the pipe's validated command set.
 - [ ] Installing next to Osplay, which uses the same driver, breaks neither; uninstalling one leaves the other working.
-- [ ] Osplay's Windows capture and encoder, and its Mac decoder and renderer, copied and adapted.
+- [x] Osplay's Windows capture and encoder, and its Mac decoder and renderer, copied and adapted.
 - [ ] The window moves to the virtual monitor, returns to its place, and is identified and dragged as on the Mac.
 - [ ] The Mac shows it in an ordinary window with the app's name and icon.
+- [ ] The PC sends the app's icon (`osdrop_mesh_set_window_icon`, once after sharing) and shows the icon of a Mac window
+  in its own window (`window_icon` callback, `WindowPresenter`); the Mac sends its apps' icons.
 - [ ] Elevated windows are carried or refused with a reason.
 
 ## Order of Work
@@ -163,3 +165,14 @@ From Osplay's documentation. Answered by the measurements of 2027-01-01 below:
 - Open: Osplay ending a session while an older monitor of Osdrop's runs (DECISIONS.md).
 - Left for the real Mac (step 3): input while the PC's own mouse is captured, edge crossings, UAC and the lock screen, an
   elevated window, and Explorer, Chrome and Visual Studio.
+- 2027-01-02, step 3 on the Mac: the decoder, the renderer and the window are written and unit tested, and the Mac
+  announces the windows feature (docs/ARCHITECTURE.md, "Shared windows"). Not yet used with a PC.
+  - User decision: the icon is the one of the app on the other computer, shown in the Dock and in ⌘Tab. The new message
+    WindowIcon (0x6C) and its C API are in core, and the Mac shows an icon that arrives. Nobody sends one yet.
+  - Both computers need a build of this commit or later before one sends an icon: an older one ends the session at a
+    message it does not know.
+  - `windows/shared` with Clang on the Mac: all 567 tests pass, core's included.
+  - Measured on the Mac's own Retina display with a picture from the Mac's encoder (`ShownWindowHardwareTests`): columns
+    one pixel wide keep a contrast of 254 of 255, so the picture lands pixel for pixel. The window opens without taking
+    the keyboard, the click that brings it up reaches the app, ⌘W arrives whole with every key coming up again, ⌘Q asks
+    to close only the window, and zooming asks for one size. A display that is not Retina is not measured.

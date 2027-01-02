@@ -226,6 +226,11 @@ public:
     void on_window_cursor(const window::ShownWindowId& /*id*/, protocol::CursorKind kind) override {
         cursors.push_back(kind);
     }
+    std::vector<std::vector<std::uint8_t>> icons;
+    void on_window_icon(const window::ShownWindowId& /*id*/,
+                        std::span<const std::uint8_t> png) override {
+        icons.emplace_back(png.begin(), png.end());
+    }
     void on_window_opened(const window::ShownWindowId& id, const protocol::WindowLook& look,
                           const std::string& app_name, std::optional<std::uint16_t> grab) override {
         opened_grab = grab;

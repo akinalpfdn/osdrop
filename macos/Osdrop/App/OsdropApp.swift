@@ -50,7 +50,12 @@ struct OsdropApp: App {
             }
             Task { await updates.checkIfDue() }
         }
-        AppDelegate.onReopen = { menu.open() }
+        AppDelegate.onReopen = { [group = dependencies.group] in
+            // In the Dock it stands for the windows of other computers.
+            if group.shownWindows?.activate() != true {
+                menu.open()
+            }
+        }
         #if DEBUG
             _developer = State(initialValue: DeveloperInputViewModel(dependencies: dependencies))
             _developerDrag = State(initialValue: DeveloperDragViewModel(dependencies: dependencies))
@@ -118,6 +123,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated { Self.onReopen?() }
-        return false  // the menu is the answer; no window of a scene opens
+        return false  // no window of a scene opens
     }
 }

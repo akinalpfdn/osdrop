@@ -111,6 +111,7 @@ the `OsdropHardware` scheme (`macos/OsdropHardwareTests`):
 | Secure Event Input on real hardware | Nothing visible; turns Secure Event Input on in the test app for a moment |
 | A shared window on real hardware | Makes a display nobody sees four to five times and resizes one of them (the screen may flicker), puts a test window on it, clicks and types there, once while this Mac's input is captured (about 1 s without cursor); with Screen Recording access also captures its picture |
 | A dragged window on real hardware | Opens a small window twice and drags it to a free edge of the main display, once letting it go while this Mac's input is captured (about 1 s without cursor); macOS may tile it once. Reads the places of the open windows |
+| A window of another computer on real hardware | Opens a window of 600 by 400 points twice, clicks and types into it, and zooms it once; Osdrop is in the Dock meanwhile; with Screen Recording access reads the window's own picture |
 | Drag bridge on real hardware | Opens two small "Osdrop drag test" windows; drags promised files into one, and a file from the other onto an edge strip that accepts it once and refuses it once |
 
 Rules for running them:

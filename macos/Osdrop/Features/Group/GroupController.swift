@@ -14,6 +14,7 @@ struct GroupServices: Sendable {
     let clipboard: ClipboardServices
     let input: InputServices
     let windows: WindowServices
+    let shownWindows: ShownWindowServices
     let notifier: any TransferNotifying
 }
 
@@ -107,6 +108,8 @@ final class GroupController {
     private(set) var input: InputController?
     /// This Mac's windows on other computers.
     private(set) var windows: WindowSharingController?
+    /// Windows of other computers on this Mac.
+    private(set) var shownWindows: ShownWindowsController?
     /// Connected members that show this Mac's windows.
     private(set) var windowViewers: Set<DeviceID> = [] {
         didSet { windows?.setViewers(!windowViewers.isEmpty) }
@@ -171,6 +174,9 @@ final class GroupController {
         self.windows = windows
         input?.onRefused = { [weak windows] in windows?.cursorRefused() }
         windows.start()
+        let shownWindows = ShownWindowsController(mesh: mesh, services: services.shownWindows)
+        self.shownWindows = shownWindows
+        shownWindows.start()
         deviceID = mesh.deviceID
         listenPort = mesh.listenPort
         services.settings.saveListenPort(mesh.listenPort)
@@ -225,6 +231,7 @@ final class GroupController {
 
     func stop() {
         windows?.stop()
+        shownWindows?.stop()
         clipboard?.stop()
         input?.stop()
         tasks.forEach { $0.cancel() }
@@ -396,6 +403,7 @@ final class GroupController {
         sendInbox = nil
         input = nil
         windows = nil
+        shownWindows = nil
         windowViewers = []
         members = []
         arrangement = []

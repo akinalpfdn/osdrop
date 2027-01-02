@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -107,6 +108,8 @@ public:
                                   std::optional<protocol::WindowCloseReason> reason) = 0;
     /// The cursor to show over the window.
     virtual void on_window_cursor(const ShownWindowId& id, protocol::CursorKind kind) = 0;
+    /// The icon of the window's app, a PNG image; valid only during the call.
+    virtual void on_window_icon(const ShownWindowId& id, std::span<const std::uint8_t> png) = 0;
     /// The next frame, in order; its data is valid only during the call.
     virtual void on_window_frame(const ShownWindowId& id, const media::CompletedFrame& frame) = 0;
 };
@@ -149,6 +152,9 @@ public:
 
     /// The cursor the app shows over a shared window; sent when it changes.
     [[nodiscard]] Status<Error> set_cursor(std::uint32_t window_id, protocol::CursorKind kind);
+    /// The icon of a shared window's app, a PNG image; VALUE_OUT_OF_RANGE when it is none or too
+    /// large (kMaxIconBytes, kMaxIconSide).
+    [[nodiscard]] Status<Error> set_icon(std::uint32_t window_id, std::vector<std::uint8_t> png);
 
     /// The cursor came over a shown window's picture or left it, or the window got or lost the
     /// keyboard; also when Caps Lock changes. `presence`'s window ID is not read.
@@ -233,6 +239,7 @@ private:
     void receive_button(const DeviceId& device, const protocol::WindowButton& button);
     void receive_scroll(const DeviceId& device, const protocol::WindowScroll& scroll);
     void receive_cursor(const DeviceId& device, const protocol::WindowCursor& cursor);
+    void receive_icon(const DeviceId& device, const protocol::WindowIcon& icon);
     /// Releases what the viewer holds in the window: its keys, or its buttons as well.
     void release_held(std::uint32_t window_id, Shared& window, bool buttons);
     /// Releases everything and reports the viewer's cursor and keyboard gone.
