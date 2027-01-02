@@ -224,8 +224,9 @@ what was dropped on a phone's corner.
 
 ## Shared windows
 
-Phase 24, in progress: a Mac sends a window from its menu, and a PC shows it and sends its input
-back. Only the Windows engine announces the feature so far.
+Phases 24 to 26, in progress. A Mac sends a window from its menu or by dragging it, and a PC shows it
+and sends its input back. A PC sends one from its tray panel. Only computers that can show windows
+announce the feature, which the Mac does not do yet, so a PC offers this for other PCs only.
 
 - **Layer** (`core/src/window`). `SharedWindows` is both parts of every computer: the owner, where
   the app runs, and the viewer, which shows the window. It numbers windows, keeps their look, carries
@@ -278,6 +279,38 @@ back. Only the Windows engine announces the feature so far.
   "improvements", and draws it with Direct2D: pixel for pixel when the sizes match, high-quality
   cubic otherwise. A lost graphics device is made again; a PC that cannot decode gives the window
   back. Core's thread hands frames straight to it, so a window being moved does not hold them up.
+- **Windows, sending** (`windows/engine/src/sharing`, rules in `windows/shared`). `SharingHost` is one
+  thread with a message loop. It owns `WindowSharing`, which finds the front window, makes its stage,
+  moves it there, starts its picture and puts it back on every way out, in the same order as on the
+  Mac. Core's threads, the shell and the input bridge only leave work for it, so what they say while
+  a window is on its way waits until it is there. Windows' own events (`SetWinEventHook`) report when
+  the app closes, hides, renames or moves the window; one that left its stage is put back on it. A
+  full-screen window and one of an app that runs as administrator are refused with a reason.
+- **Windows, the stage** (`monitor_staging`, `stage_display`, `window_stage`, `display_layout`). One
+  of Osdrop's virtual monitors ("Virtual monitors", below), at 200% so the picture is sharp on a
+  Retina display, or at a smaller scale when the encoder (4096×2304) or Windows does not allow it.
+  Windows offers 200% from 800×640 points on, so smaller windows are made that large. The monitor is
+  48 points higher than the picture, because Windows may put a taskbar on it. The stages stand in a
+  diagonal row off a corner of the desktop, because Windows moves monitors that share a row or
+  column of pixels together. They are left out of the screens reported to other computers. Windows
+  changes a virtual monitor's size, place and scale when other displays come and go, so they are
+  read back and set again after every display change. It also moves the user's own monitors when a
+  virtual one comes or goes; `DisplayLayout` (portable) knows where each belongs, and the engine
+  puts them back in one change. `Backdrop`, a black window, covers the stage behind the shared one:
+  the desktop would otherwise show at the window's round corners.
+- **Windows, the picture sent** (`windows/engine/src/video`). `StageCapture`, a thread per window,
+  takes the stage with Desktop Duplication, converts it to NV12 on the GPU and encodes it with the
+  hardware encoder Media Foundation offers, at most 60 pictures a second and about 0.1 bit per pixel
+  and picture. Changes in the taskbar's strip count as none. A keyframe request for a still window
+  encodes the last picture again. While the secure desktop is up (UAC, lock screen) it waits.
+- **Windows, the input received.** `WindowBorrow` does what `WindowInput` does on the Mac: it lends the
+  PC's one cursor to the window the other computer uses, puts it back afterwards, and pauses for a
+  second when someone uses the PC's own mouse or keyboard. Input goes through OsdropInput, also while
+  the PC's own input is captured: its user may be using the window from the other computer. It is
+  refused while another computer controls the PC.
+- **Windows, another size.** A monitor offers only the sizes it started with, so another size is
+  another monitor: the window moves to it, and the first one goes. That makes at most five monitors
+  for four windows. If the new one does not come, the window keeps its size and the viewer hears so.
 
 ### Windows dragged across
 
@@ -472,13 +505,16 @@ dark theme live, every visual value from `Theme/Tokens.xaml`, every string from
 
 - **Tray icon and panel.** The icon is the Mac menu bar glyph, dark or light to match the taskbar,
   filled while another computer controls this PC (`TrayIconTheme`). A click opens the panel above
-  the taskbar, the Mac menu's counterpart: where the mouse and keyboard are, the lock and
-  clipboard sharing, dragged files on their way in both directions (progress, cancel, the five
-  newest that ended, a notification when one ends; `TransfersViewModel`, from the engine's
-  TRANSFER_* and SEND_PROGRESS events), copied files on their way, the group and nearby
-  computers, and Settings and Quit as icons. Problems come first: an engine that did not start, the input service, an update.
-  A second start of Osdrop opens the running one's panel (`SingleInstance`), and so does the
-  first start on a PC, which is usually the installer's last step (`AppSettings.HasShownPanel`).
+  the taskbar, the Mac menu's counterpart: where the mouse and keyboard are, the lock and clipboard
+  sharing, dragged files on their way in both directions (progress, cancel, the five newest that
+  ended, a notification when one ends; `TransfersViewModel`, from the engine's TRANSFER_* and
+  SEND_PROGRESS events), copied files on their way, the group and nearby computers, and Settings and
+  Quit as icons. While a connected computer can show windows, "App windows" sends it the window that
+  was in front when the panel opened, and lists the windows that are away with a button that brings
+  each back (`WindowSharingViewModel`, from WINDOWS_CHANGED). Problems come first: an engine that
+  did not start, the input service, an update. A second start of Osdrop opens the running one's
+  panel (`SingleInstance`), and so does the first start on a PC, which is usually the installer's
+  last step (`AppSettings.HasShownPanel`).
 - **Settings.** The Mac's tabs: General (start with Windows through the Run key, daily update
   check), Arrangement (the same editor and snapping, `ArrangementGeometry`), Devices (name,
   permissions, remove, block, unblock, pair), Input (crossing, modifier mapping, pointer speeds,
@@ -662,25 +698,28 @@ process").
   ends or the client goes (a held drag's button only when the client goes), and a capture without a Heartbeat for a second ends here. Absolute
   moves use SendInput's 0-65535 scale over the virtual desktop, rounded so every pixel is reached
   exactly (`absolute`).
-- **Virtual monitors** (`windows/service`, rules in `windows/shared/monitor_keeper`; Phase 26, the
-  engine does not use them yet). A window that another computer shows lives on a monitor of the
-  signed Virtual Display Driver. Osdrop's devices (`ROOT\OSDROPDISPLAY\nnnn`, at most 5) carry the
-  driver's second hardware ID, `MttVDD`, which Osplay does not look for, and each has a driver host
-  process of its own. They are added when first needed and disabled while unused, so Windows has no
-  virtual monitor then. Every device of the driver reads one settings file, only when it starts:
-  the service puts its mode first, keeps the modes and the GPU name it finds (`driver_settings`,
-  at most 96 modes), starts the device and puts the file back, unless Osplay wrote it meanwhile.
-  The pipe is `\\.\pipe\com.akinalpfdn.osdrop.monitors`, framed like the input pipe with the magic
-  `ODPM` and version 1: Start (width 640-8192, height 480-8192, u16) and Stop (monitor u8), each
-  with one Reply (result u8, monitor u8, the device's instance ID with a u8 length). A monitor goes
-  when its client disconnects, another user comes to the console or the service stops, and those a
-  crash left go when it starts. Windows can refuse to let a monitor go, above all one that just
-  came; the service then tries again every second. `OsdropInputTool monitor` starts one by hand.
-  The installer puts the driver's package into Windows' driver store and a copy into `driver` next to
-  the service. Osplay brings the same package and can remove it for every program, so before a
-  monitor starts the service looks for it, adds its copy again when it is missing, and replaces a
-  device whose package is gone (`vdd_driver`, `vdd_devices`). `--uninstall` removes Osdrop's devices,
-  and the package only when Windows says no device uses it.
+- **Virtual monitors** (`windows/service`, rules in `windows/shared/monitor_keeper`; Phase 26). A
+  window that another computer shows lives on a monitor of the signed Virtual Display Driver, which
+  the engine asks for through `MonitorClient` and then sets up itself ("Shared windows", above).
+  Osdrop's devices (`ROOT\OSDROPDISPLAY\nnnn`, at most 5) carry the driver's second hardware ID,
+  `MttVDD`, which Osplay does not look for, and each has a driver host process of its own. They are
+  added when first needed and disabled while unused, so Windows has no virtual monitor then. A
+  device that stops waits for a pipe thread that only a connection wakes, and its own can reach
+  another device, so the service connects to the driver's pipes until it has stopped
+  (`driver_pipe`). Every device of the driver reads one settings file, only when it starts: the
+  service puts its mode first, keeps the modes and the GPU name it finds (`driver_settings`, at most
+  96 modes), starts the device and puts the file back, unless Osplay wrote it meanwhile. The pipe is
+  `\\.\pipe\com.akinalpfdn.osdrop.monitors`, framed like the input pipe with the magic `ODPM` and
+  version 1: Start (width 640-8192, height 480-8192, u16) and Stop (monitor u8), each with one Reply
+  (result u8, monitor u8, the device's instance ID with a u8 length). A monitor goes when its client
+  disconnects, another user comes to the console or the service stops, and those a crash left go
+  when it starts. Windows can refuse to let a monitor go, above all one that just came; the service
+  then tries again every second. `OsdropInputTool monitor` starts one by hand. The installer puts
+  the driver's package into Windows' driver store and a copy into `driver` next to the service.
+  Osplay brings the same package and can remove it for every program, so before a monitor starts the
+  service looks for it, adds its copy again when it is missing, and replaces a device whose package
+  is gone (`vdd_driver`, `vdd_devices`). `--uninstall` removes Osdrop's devices, and the package
+  only when Windows says no device uses it.
 - **Engine** (`windows/engine/src/input`). `InputBridge` connects to the pipe (again every 2 s
   while it cannot, and after a TurnedAway from 2 s doubling up to 30 s, or at once when the shell
   repaired the service) and tells core this PC cannot be controlled while it is unreachable or

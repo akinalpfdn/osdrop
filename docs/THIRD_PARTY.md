@@ -41,6 +41,8 @@ Asio transport. Phase 24 copied the media code for shared windows: packetizer, r
 reassembler, rate limiter and their tests; and into the Mac app its virtual display provider, screen
 capture, H.264 encoder and stream pipeline, and into the Windows engine its Media Foundation H.264
 decoder and the drawing of its viewer. Phase 26 adapted the device control of its helper service for
-`OsdropService`. The Osplay commit
+`OsdropService`, and copied into the Windows engine its Desktop Duplication capture, NV12 converter,
+Media Foundation H.264 encoder and display scale requests, and into `windows/shared` its frame pacer
+and H.264 stream helpers with their tests. The Osplay commit
 each copy comes from is recorded in `DECISIONS.md`. A security fix in either project is checked
 against the other.

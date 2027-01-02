@@ -996,3 +996,39 @@ User decision (same day): after the hardware rows pass, the PC controlling other
 **Revisit if:** Osplay stops removing the package by force, or the driver gets a Microsoft signature.
 
 ---
+
+## 2027-01-02 — A shared PC window gets a monitor of its own at 200%, with a black backdrop
+**Chosen:** One virtual monitor per window, of twice the window's pixels at 200%, 48 points higher than the picture, diagonally off a corner of the desktop. Another size is another monitor. A black window covers the monitor behind the shared one. Capture, converter, encoder, frame pacer, stream helpers and display scale requests are copied from Osplay commit `06d3c1d7269f7d8c8568d9702e63147641b54a82`; the commit named for the earlier copies is not in this PC's clone.
+**Alternatives:** The scale of the user's own monitor; hiding the taskbar on the virtual monitor; Windows Graphics Capture of the window alone; leaving the wallpaper visible at the edges.
+**Why:** A Mac's display shows two pixels per point, and a picture made at 100% is soft there. Windows has no setting that keeps the taskbar off one monitor only. Capturing the window alone leaves out its menus and dialogs, as on the Mac. In the first trial an animated wallpaper behind the window's round corners caused 30 pictures a second of a window that stood still.
+**Trade-offs:** Windows smaller than 800x640 points are made that large, because Windows offers no 200% below. Windows larger than 2048x1152 points are sent at a smaller scale. Apps that do not follow a change of scale look blurred or wrongly sized while they are away.
+**Revisit if:** Resizing feels slow, or an app that matters does not take the change of scale.
+
+---
+
+## 2027-01-02 — Everything about sharing a PC window runs on one thread
+**Chosen:** `SharingHost` owns the windows, their monitors and the borrowed input on one thread; everyone else leaves work for it. Only the picture of each window has a thread of its own.
+**Alternatives:** A thread per window; starting monitors in the background and handling what arrives meanwhile.
+**Why:** The rules for putting a window back hold only if nothing else happens in between. In one order, a window that is closed, resized or refused while its monitor starts needs no states of its own. Core's threads and the input bridge never wait for it.
+**Trade-offs:** While a window is sent or resized (measured: up to 2 s for sending, up to 4.7 s for another size), input for the other shared windows waits. A service that does not answer holds everything up for 15 s, once; after that its connection counts as broken.
+**Revisit if:** Using one window while another is resized turns out to matter.
+
+---
+
+## 2027-01-02 — The service wakes the driver's pipes while it stops a virtual monitor
+**Chosen:** While `OsdropService` stops or removes a device of the Virtual Display Driver, it connects to `\\.\pipe\MTTVirtualDisplayPipe` every 20 ms and closes the connection again, without sending anything and as an anonymous client.
+**Alternatives:** Installing devices disabled, and waiting 2 s before the first stop (both tried: Windows started the device anyway, and it hung again); all devices in one host process; a fixed driver of Osdrop's own.
+**Why:** The driver ends by connecting to its own pipe and waiting without a limit for the thread behind it. Every host process has a pipe of that name, and Windows connects to the one that waited longest. With two monitors the newer one therefore wakes the older one's thread and hangs until Windows ends its process after 60 s. The hangs of both trials fit this to the second, and a model of the driver's code hangs the same way and ends within 62 ms with the connections. The third trial, with them, ran without a hang. One shared process would mix the monitors' modes.
+**Trade-offs:** It depends on the name of the driver's pipe. Osplay's helper does not do this, so it can hang when it stops a monitor while an older one of Osdrop's runs; not measured yet.
+**Revisit if:** A signed driver release ends its thread in another way, or Osplay hangs next to Osdrop.
+
+---
+
+## 2027-01-02 — Osdrop puts the PC's own monitors back when a virtual one moved them
+**Chosen:** User decision. Osdrop notes where the user's monitors are before it starts or stops a virtual one, and within three seconds of that puts back every one Windows moved, together with the virtual monitors, in one unsaved change of the display configuration. The virtual ones stand in a diagonal row off one corner, without a row or column of pixels in common with another monitor. What moves later counts as the user's own change and stays.
+**Alternatives:** No resizing while several windows are away; leaving it as a known problem.
+**Why:** Windows rearranges the desktop for a set of monitors it has not seen. With three virtual ones it kept the PC's second monitor out of its place for 7 s, and with it the windows there and the edges other computers are reached through; with this, 1.5 s in all. Windows closes the gap between monitors that share a row or column, so only a diagonal row stays where it is put. Without resizing, sending a third window would still do it.
+**Trade-offs:** The monitors can still move for a moment. A change the user makes in Settings within those three seconds is undone. Osdrop changes the place of monitors that are not its own.
+**Revisit if:** Windows or a graphics driver does not take the arrangement, or the short movement disturbs.
+
+---

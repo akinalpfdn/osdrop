@@ -105,3 +105,61 @@ From Osplay's documentation. Answered by the measurements of 2027-01-01 below:
   The installed service then started a monitor, there after 0.4 s, and stopped it again.
 - Left in step 1: an Osplay session after this install. Adding the package on a PC that never accepted the driver's
   publisher is not tried.
+- 2027-01-02, step 2, a virtual monitor as the place of a window, measured with five sizes (main monitor 100%):
+  - Windows offers 200% from some size on: 1280x960 and 1600x1000 get at most 150%, 2000x1400 225%, 3200x2000 300%. So a
+    window gets a monitor of twice its pixels at 200%, sharp on a Retina display, and never below 800x640 points.
+  - Mode and place in one call took 230 to 340 ms, off the bottom left corner exact every time; the scale another 100 ms.
+  - Windows puts a taskbar on the monitor too (48 points), up to a second later, and the work area changed back once. The
+    monitor is made that much higher and the picture leaves the strip out.
+  - A window that changes scale on the way ends up too large; placing it a second time fits exactly.
+  - Desktop Duplication started in 4 to 8 ms. The first picture was black and about 110 to 140 pictures a second came in
+    the first 1.5 s; whether that goes on for a still window is to be measured with the real pipeline.
+- 2027-01-02, step 2, the first trial of the whole path on this PC: a tool outside the repository stood in for the other
+  computer and had a window of its own sent (1000x700 points, main monitor 100%, NVIDIA encoder):
+  - Sent in 1.9 s: the monitor was there after 1.4 s, the encoder took most of the rest. Picture 1972x1386 at 200%,
+    monitor exactly off the bottom left corner. Text in the picture is sharp.
+  - Moving content: 164 pictures in 3 s, each at most 40 to 100 ms old when it was handed over. A key was in the picture
+    14 to 30 ms after it was sent. Click, typing and the cursor kinds arrived.
+  - The window came back exactly to its place, and maximised when it had been maximised. No virtual monitor was left.
+  - A still window made 30 pictures a second: an animated wallpaper showed at its round corners. Fixed with a black
+    backdrop (DECISIONS.md), not tried yet.
+  - Resizing failed: the service did not answer for 30 s, twice, because the driver hung while a new device was stopped.
+    A window whose new monitor does not come now keeps its size.
+  - When the second device came, Windows gave the first monitor another mode and place (3420x2214 at 4480,0).
+- 2027-01-02, the second trial, with the backdrop and with new devices marked as disabled:
+  - A still window: 2 pictures in 4 s. Moving content: 178 pictures in 3 s, 11 ms old on average and at most 20 ms. A key
+    was in the picture after 41 to 52 ms.
+  - Another size took 2.3 and 1.9 s, with the new picture after 3.0 and 2.4 s. A window that moved itself was put back.
+  - Two windows at once worked and the second came back exactly to its place, in 0.16 s.
+  - The third monitor hung the service for a minute again: Windows started the device although it was marked as disabled.
+    The cause is the driver's pipe (DECISIONS.md). Three hangs followed, each ended by Windows after 60 s, and the
+    monitors were gone after three minutes. The rest of the trial got no monitor.
+  - After a monitor went, Windows gave the remaining one another mode and place. A window that was resized is now checked
+    for this at once, and a monitor that touches another display is placed again.
+  - Meanwhile Windows had moved the PC's second monitor from 2560,200 to 6232,0, and put it back when the virtual ones were
+    gone. Whether that happens without a hang is to be measured.
+- 2027-01-02, the third trial, with the driver's pipes woken, ran to its end without a hang:
+  - Three virtual monitors at once worked, and stopping the newer one before the older one did too. No virtual monitor was
+    left after any of the ways back.
+  - Back exactly to its place: brought back (0.2 to 1.3 s), the other computer gone, maximised with its normal place kept,
+    and after it was minimised while away, which puts it back on its monitor. An app that closes ends the sharing. The
+    cursor went home. Sending took 1.4 to 2.0 s, another size 2.7 to 3.5 s, and 4.7 s next to a second window.
+  - With three virtual monitors Windows moved the PC's second monitor from 2560,200 to as far as 8232,0, and for 7 s in all
+    it was not in its place. With one or two it stayed. This happens without a hang, so Osdrop has to deal with it.
+  - Two still windows together sent 85 pictures a second, and one 50 after it was resized, though a decoded recording shows
+    no changed pixel: Desktop Duplication reports changes that are none. About 1 to 1.5 Mbit/s for a window; the cause is
+    not known.
+- 2027-01-02, the fourth trial, with Osdrop putting the PC's own monitors back (DECISIONS.md), ran to its end without a
+  hang:
+  - The PC's second monitor was out of its place for about 1.5 s in all instead of 7 s, 0.7 s at most at a time, and always
+    came back.
+  - With two virtual monitors, one off each left corner, Windows moved one to the main monitor's left edge, where the
+    cursor can get onto it. All placements measured so far fit one rule: Windows closes the gap between two monitors that
+    share a row or a column of pixels. The virtual ones now stand in a diagonal row off one corner.
+  - A maximised window came back maximised, but its normal place was 667x467 instead of 1000x700: the app had resized it on
+    its way from 150% to 100%. It is now set again once the window has arrived.
+  - These last two fixes have unit tests (the first) or none (the second) and were not tried on the screen.
+- Left in step 2: those two on the screen, and the pictures without a change.
+- Open: Osplay ending a session while an older monitor of Osdrop's runs (DECISIONS.md).
+- Left for the real Mac (step 3): input while the PC's own mouse is captured, edge crossings, UAC and the lock screen, an
+  elevated window, and Explorer, Chrome and Visual Studio.
