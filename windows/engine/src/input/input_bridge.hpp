@@ -47,6 +47,8 @@ public:
         std::function<void(const char* message)> log; ///< a line for the shell's log
         /// Before the cursor is parked at `park` for a capture; returns once ready for it.
         std::function<void(POINT park)> parking;
+        /// Someone uses this PC's own mouse or keyboard here, and it is not captured.
+        std::function<void()> used_locally;
         /// A drag that came home could not be pressed here: the hand let go first, or
         /// OsdropInput cannot be reached.
         std::function<void()> drag_unpressed;
@@ -88,6 +90,15 @@ public:
     /// with this PC's own hand, and OsdropInput presses it only while that hand holds the button.
     /// Any thread.
     void press_for_drag(const osdrop_input& press);
+    /// Input another computer sends for a window this PC shares with it (DEVPLAN Phase 26), also
+    /// while this PC's own input is captured: its user may use the window from there. False while
+    /// another computer controls this PC or OsdropInput cannot be reached. Any thread.
+    [[nodiscard]] bool borrow();
+    void inject_borrowed(const osdrop_input& input);
+    /// Releases what it holds down where the cursor is, then moves the cursor to `cursor`, unless
+    /// this PC's own cursor came home meanwhile.
+    void give_back(std::optional<win::Pixel> cursor);
+
     /// Connects to OsdropInput again now, without waiting out a refusal's delay: the shell
     /// repaired the service. Any thread.
     void reconnect();
@@ -102,11 +113,17 @@ private:
     };
     using CaptureChange = std::variant<Began, win::CaptureEnd>;
     using Chords = win::input::SetChords;
+    struct Borrow {};
+    struct GiveBack {
+        std::optional<win::Pixel> cursor;
+    };
+    using Borrowed = std::variant<Borrow, osdrop_input, GiveBack>;
 
     struct Work {
         std::vector<osdrop_input> inputs;
         std::optional<bool> control;
         std::vector<CaptureChange> captures;
+        std::vector<Borrowed> borrowed;
         bool watching = false;
         Chords chords;
         bool release_drag = false;
@@ -120,6 +137,8 @@ private:
     void connect();
     void apply(const Work& work);
     void send_all(const std::vector<osdrop_input>& inputs);
+    void apply_borrowed(const std::vector<Borrowed>& steps);
+    void end_borrow();
     void begin_capture(const Began& began);
     void end_capture(const win::CaptureEnd& end);
     void request_cursor_reload();
@@ -146,6 +165,7 @@ private:
     std::deque<osdrop_input> pending_;
     std::optional<bool> control_change_; // the newest control state not passed on yet
     std::vector<CaptureChange> capture_changes_;
+    std::vector<Borrowed> borrowed_;
     bool watching_wanted_ = false;
     bool watching_changed_ = false;
     Chords chords_wanted_;
@@ -162,7 +182,9 @@ private:
     // Read on the reader thread.
     std::atomic<bool> capturing_{false};
     std::atomic<bool> closed_{false};
-    std::atomic<bool> locked_{false}; // "lock input here"
+    std::atomic<bool> locked_{false};          // "lock input here"
+    std::atomic<bool> controlled_soon_{false}; // core's newest word, before the bridge acts on it
+    std::atomic<bool> connected_{false};
     std::atomic<bool> respects_clip_{true};
 
     // The bridge's thread only.
@@ -175,9 +197,12 @@ private:
     bool watching_ = false;             // as last told to OsdropInput
     std::optional<Chords> chords_sent_; // as last told to OsdropInput
     win::Injection injection_;
-    bool left_down_ = false;          // injected and not released yet
-    POINT expected_{};                // where the last injected move put the cursor
-    std::optional<POINT> moved_here_; // a different position seen once, waiting for a second look
+    win::Injection borrowed_injection_;
+    bool borrowing_ = false;           // as OsdropInput was told, for a shared window
+    bool borrow_keeps_cursor_ = false; // this PC's own cursor came home meanwhile
+    bool left_down_ = false;           // injected and not released yet
+    POINT expected_{};                 // where the last injected move put the cursor
+    std::optional<POINT> moved_here_;  // a different position seen once, waiting for a second look
     Clock::time_point last_heartbeat_;
     Clock::time_point last_cursor_check_;
     Clock::time_point last_caps_check_;

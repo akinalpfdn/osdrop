@@ -1,9 +1,12 @@
 #include "screens/monitors.hpp"
 
+#include "sharing/stage_display.hpp"
+
 #include <windows.h>
 
 #include <shellscalingapi.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -103,11 +106,13 @@ std::vector<win::PhysicalMonitor> physical_monitors() {
     std::vector<HMONITOR> handles;
     EnumDisplayMonitors(nullptr, nullptr, collect_monitor, reinterpret_cast<LPARAM>(&handles));
     const std::map<std::wstring, std::string> names = monitor_names();
+    const std::vector<std::wstring> stages = sharing::stage_display_names();
     std::vector<win::PhysicalMonitor> monitors;
     for (HMONITOR handle : handles) {
         MONITORINFOEXW info{};
         info.cbSize = sizeof(info);
-        if (GetMonitorInfoW(handle, &info) == FALSE) {
+        if (GetMonitorInfoW(handle, &info) == FALSE ||
+            std::ranges::find(stages, std::data(info.szDevice)) != stages.end()) {
             continue;
         }
         UINT dpi_x = USER_DEFAULT_SCREEN_DPI;

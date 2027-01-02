@@ -4,6 +4,7 @@
 #include "drag/loopback.hpp"
 #include "input/input_bridge.hpp"
 #include "screens/monitors.hpp"
+#include "sharing/sharing_host.hpp"
 #include "shown/window_host.hpp"
 #include "store/dpapi_store.hpp"
 
@@ -26,11 +27,11 @@
 #include <filesystem>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -78,7 +79,11 @@ std::string chosen_name(const char* name) {
 }
 
 void copy_name(std::string_view name, std::span<char, OSDROP_TXT_VALUE_SIZE> out) {
-    const std::size_t length = std::min(name.size(), out.size() - 1);
+    std::size_t length = std::min(name.size(), out.size() - 1);
+    while (length < name.size() && length > 0 &&
+           (static_cast<unsigned char>(name[length]) & 0xC0U) == 0x80U) {
+        --length; // not within a character
+    }
     std::copy_n(name.begin(), length, out.begin());
     out[length] = '\0';
 }
@@ -143,13 +148,13 @@ public:
         event.reason = reason;
         send(event);
     }
-    void peer_connected(const osdrop_peer& peer, std::uint32_t /*features*/) override {
+    void peer_connected(const osdrop_peer& peer, std::uint32_t features) override {
         osdrop_engine_event event = blank_event(OSDROP_ENGINE_PEER_CONNECTED);
         std::ranges::copy(peer.device_id, std::begin(event.device_id));
         copy_name(std::data(peer.name), event.name);
         {
             const std::scoped_lock lock(input_mutex_);
-            connected_.insert(event_id(event));
+            connected_.insert_or_assign(event_id(event), features);
             watch();
         }
         send(event);
@@ -361,6 +366,29 @@ public:
     void input_locked(bool locked) {
         change_input([&](osdrop_engine_input_state& state) { state.locked = locked ? 1 : 0; });
     }
+    /// From the window sharing's thread.
+    void windows_changed(const win::SharingState& state) {
+        {
+            const std::scoped_lock lock(state_mutex_);
+            windows_ = state;
+        }
+        send(blank_event(OSDROP_ENGINE_WINDOWS_CHANGED));
+    }
+    /// Connected members that show this PC's windows.
+    [[nodiscard]] std::vector<win::DeviceIdBytes> window_viewers() {
+        const std::scoped_lock lock(input_mutex_);
+        std::vector<win::DeviceIdBytes> viewers;
+        for (const auto& [device, features] : connected_) {
+            if ((features & OSDROP_FEATURE_WINDOWS) != 0) {
+                viewers.push_back(device);
+            }
+        }
+        return viewers;
+    }
+    [[nodiscard]] win::SharingState windows() const {
+        const std::scoped_lock lock(state_mutex_);
+        return windows_;
+    }
     [[nodiscard]] osdrop_engine_input_state input_state() const {
         const std::scoped_lock lock(state_mutex_);
         return state_;
@@ -450,9 +478,11 @@ private:
     std::atomic<osdrop::engine::InputBridge*> input_{nullptr};
     std::atomic<DragBridge*> drag_{nullptr};
     std::mutex input_mutex_;
-    std::set<win::DeviceIdBytes> connected_; ///< members with a session; under input_mutex_
+    /// Members with a session, and what they announced (OSDROP_FEATURE_*); under input_mutex_.
+    std::map<win::DeviceIdBytes, std::uint32_t> connected_;
     mutable std::mutex state_mutex_;
     osdrop_engine_input_state state_{}; ///< under state_mutex_
+    win::SharingState windows_;         ///< under state_mutex_
 };
 
 win::input::Chord chord_of(const osdrop_engine_hotkey& hotkey) {
@@ -472,6 +502,25 @@ chords_of(const osdrop_engine_hotkey& return_hotkey, const osdrop_engine_hotkey&
     return std::pair(home, lock);
 }
 
+/// This PC's cursor and injection, as a shared window borrows them.
+class BridgeInput final : public win::BorrowableInput {
+public:
+    /// Before the window sharing's thread starts.
+    void set(osdrop::engine::InputBridge& bridge) { bridge_ = &bridge; }
+
+    win::Pixel cursor() override {
+        POINT at{}; // the sharing's thread sees physical pixels
+        GetCursorPos(&at);
+        return {.x = at.x, .y = at.y};
+    }
+    bool take() override { return bridge_->borrow(); }
+    void inject(const osdrop_input& input) override { bridge_->inject_borrowed(input); }
+    void give_back(std::optional<win::Pixel> cursor) override { bridge_->give_back(cursor); }
+
+private:
+    osdrop::engine::InputBridge* bridge_ = nullptr;
+};
+
 win::DeviceIdBytes read_id(const std::uint8_t* bytes) {
     win::DeviceIdBytes id{};
     std::copy_n(bytes, id.size(), id.begin());
@@ -485,9 +534,13 @@ win::DeviceIdBytes read_id(const std::uint8_t* bytes) {
 struct osdrop_engine {
     osdrop_engine(osdrop_engine_callback callback, void* context)
         : events(callback, context),
-          windows([this](const char* message) { events.log(OSDROP_LOG_INFO, message); }) {}
+          windows([this](const char* message) { events.log(OSDROP_LOG_INFO, message); }),
+          sharing(
+              {.changed = [this](const win::SharingState& state) { events.windows_changed(state); },
+               .log = [this](const char* message) { events.log(OSDROP_LOG_INFO, message); }}) {}
     ~osdrop_engine() {
         try {
+            sharing.stop(); // its windows come back while core and the input bridge still run
             if (drag) {
                 drag->stop(); // its thread calls the group engine and the input bridge
             }
@@ -510,6 +563,8 @@ struct osdrop_engine {
     osdrop::engine::WinClipboard clipboard;
     CallbackEvents events;
     osdrop::engine::shown::WindowHost windows;
+    BridgeInput shared_input;
+    osdrop::engine::sharing::SharingHost sharing;
     std::unique_ptr<osdrop::engine::InputBridge> input;
     std::unique_ptr<osdrop::engine::drag::Loopback> loopback;
     std::unique_ptr<DragBridge> drag;
@@ -564,6 +619,7 @@ osdrop_result osdrop_engine_create(const osdrop_engine_config* config,
          .shares_clipboard = config->shares_clipboard == 1,
          .clipboard_limits = limits,
          .windows = &engine->windows,
+         .sharer = &engine->sharing,
          .downloads = downloads_folder()},
         engine->store, engine->discovery, engine->events);
     if (!group) {
@@ -590,6 +646,7 @@ osdrop_result osdrop_engine_create(const osdrop_engine_config* config,
             .locked = [events](bool locked) { events->input_locked(locked); },
             .log = [events](const char* message) { events->log(OSDROP_LOG_INFO, message); },
             .parking = [events](POINT park) { events->parking(park); },
+            .used_locally = [sharing = &engine->sharing] { sharing->used_locally(); },
             .drag_unpressed = [events] { events->drag_unpressed(); }});
     engine->input->set_respects_clip(config->respects_cursor_clip == 1);
     if (const auto chords = chords_of(config->return_hotkey, config->lock_hotkey)) {
@@ -599,6 +656,8 @@ osdrop_result osdrop_engine_create(const osdrop_engine_config* config,
                            "The stored chords were refused; the defaults apply");
     }
     engine->events.set_input(engine->input.get());
+    engine->shared_input.set(*engine->input);
+    engine->sharing.start(*engine->group, engine->shared_input);
     std::error_code no_temp;
     engine->drag = std::make_unique<DragBridge>(
         *engine->group, *engine->input,
@@ -763,6 +822,7 @@ osdrop_result osdrop_engine_screens_changed(osdrop_engine* engine) {
     if (engine == nullptr) {
         return OSDROP_ERROR_INVALID_ARGUMENT;
     }
+    engine->sharing.screens_changed();
     return engine->report_screens();
 }
 
@@ -823,6 +883,7 @@ osdrop_result osdrop_engine_close_all(osdrop_engine* engine, uint8_t sleeping) {
     if (engine == nullptr || sleeping > 1) {
         return OSDROP_ERROR_INVALID_ARGUMENT;
     }
+    engine->sharing.bring_all_back();
     engine->group->close_all(sleeping == 1);
     return OSDROP_OK;
 }
@@ -1021,6 +1082,91 @@ osdrop_result osdrop_engine_reconnect_input(osdrop_engine* engine) {
         return OSDROP_ERROR_INVALID_ARGUMENT;
     }
     engine->input->reconnect();
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_engine_send_window(osdrop_engine* engine, const uint8_t* device_id) {
+    if (engine == nullptr || device_id == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    return engine->sharing.send(read_id(device_id)) ? OSDROP_OK : OSDROP_ERROR_INVALID_STATE;
+}
+
+osdrop_result osdrop_engine_bring_window_back(osdrop_engine* engine, uint32_t id) {
+    if (engine == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    engine->sharing.bring_back(id);
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_engine_shared_windows(osdrop_engine* engine, osdrop_engine_shared_window* out,
+                                           size_t capacity, size_t* out_count,
+                                           osdrop_engine_window_state* out_state) {
+    if (engine == nullptr || (out == nullptr && capacity != 0) || out_count == nullptr ||
+        out_state == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const win::SharingState state = engine->events.windows();
+    *out_count = state.windows.size();
+    *out_state = {.sending = static_cast<std::uint8_t>(state.sending),
+                  .notice = static_cast<osdrop_engine_window_notice>(state.notice),
+                  .notice_device_id = {}};
+    std::ranges::copy(state.notice_viewer, std::begin(out_state->notice_device_id));
+    if (state.windows.size() > capacity) {
+        return OSDROP_ERROR_BUFFER_TOO_SMALL;
+    }
+    for (std::size_t i = 0; i < state.windows.size(); ++i) {
+        const win::SharedWindow& window = state.windows[i];
+        osdrop_engine_shared_window& entry = std::span(out, capacity)[i];
+        entry = {.id = window.id, .device_id = {}, .app_name = {}, .title = {}};
+        std::ranges::copy(window.viewer, std::begin(entry.device_id));
+        copy_name(window.app_name, entry.app_name);
+        copy_name(window.title, entry.title);
+    }
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_engine_window_viewers(osdrop_engine* engine, uint8_t* out_device_ids,
+                                           size_t capacity, size_t* out_count) {
+    if (engine == nullptr || (out_device_ids == nullptr && capacity != 0) || out_count == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    const std::vector<win::DeviceIdBytes> viewers = engine->events.window_viewers();
+    *out_count = viewers.size();
+    if (viewers.size() > capacity) {
+        return OSDROP_ERROR_BUFFER_TOO_SMALL;
+    }
+    const std::span out(out_device_ids, capacity * OSDROP_DEVICE_ID_SIZE);
+    for (std::size_t i = 0; i < viewers.size(); ++i) {
+        std::ranges::copy(viewers[i], out.subspan(i * OSDROP_DEVICE_ID_SIZE).begin());
+    }
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_engine_front_window(osdrop_engine* engine,
+                                         osdrop_engine_shared_window* out_window,
+                                         osdrop_engine_window_notice* out_notice) {
+    if (engine == nullptr || out_window == nullptr || out_notice == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    *out_window = {.id = 0, .device_id = {}, .app_name = {}, .title = {}};
+    const auto window = osdrop::engine::sharing::front_window();
+    if (!window) {
+        *out_notice = static_cast<osdrop_engine_window_notice>(window.error());
+        return OSDROP_OK;
+    }
+    *out_notice = OSDROP_ENGINE_WINDOW_OK;
+    copy_name(window.value()->app_name(), out_window->app_name);
+    copy_name(window.value()->title(), out_window->title);
+    return OSDROP_OK;
+}
+
+osdrop_result osdrop_engine_dismiss_window_notice(osdrop_engine* engine) {
+    if (engine == nullptr) {
+        return OSDROP_ERROR_INVALID_ARGUMENT;
+    }
+    engine->sharing.dismiss_notice();
     return OSDROP_OK;
 }
 

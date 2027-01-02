@@ -67,6 +67,8 @@ typedef enum osdrop_engine_event_kind {
     OSDROP_ENGINE_CORNER_LEFT = 25,       /* device_id: it left the corner without a drop */
     OSDROP_ENGINE_CORNER_DROPPED = 26,    /* device_id, connection: the send's ID; reason: OK,
                                              or why the drop's files could not be sent */
+    OSDROP_ENGINE_WINDOWS_CHANGED = 27,   /* the windows of this PC on other computers, or what
+                                             there is to say about them: read them again */
     OSDROP_ENGINE_EVENT_KIND_MAX_ENUM = 0x7FFFFFFF
 } osdrop_engine_event_kind;
 /* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
@@ -169,6 +171,38 @@ typedef struct osdrop_engine_corner {
                             it in the corner, and the corner then covers it too */
 } osdrop_engine_corner;
 
+/* NOLINTBEGIN(cppcoreguidelines-use-enum-class,performance-enum-size) */
+/* Why a window of this PC was not sent to another computer, or came back by itself. */
+typedef enum osdrop_engine_window_notice {
+    OSDROP_ENGINE_WINDOW_OK = 0,
+    OSDROP_ENGINE_WINDOW_NONE = 1,            /* there is no window to send */
+    OSDROP_ENGINE_WINDOW_FULL_SCREEN = 2,     /* it covers the whole screen */
+    OSDROP_ENGINE_WINDOW_ELEVATED = 3,        /* its app runs as administrator */
+    OSDROP_ENGINE_WINDOW_CANNOT_MOVE = 4,     /* its app did not let Osdrop move it */
+    OSDROP_ENGINE_WINDOW_TOO_MANY = 5,        /* four windows are away already */
+    OSDROP_ENGINE_WINDOW_REFUSED = 6,         /* the other computer takes none from this PC */
+    OSDROP_ENGINE_WINDOW_NEEDS_UPDATE = 7,    /* the other computer's Osdrop is too old */
+    OSDROP_ENGINE_WINDOW_DISCONNECTED = 8,    /* the other computer went away */
+    OSDROP_ENGINE_WINDOW_NO_MONITOR = 9,      /* Windows gave no virtual monitor for it */
+    OSDROP_ENGINE_WINDOW_PICTURE_FAILED = 10, /* not captured, encoded or shown */
+    OSDROP_ENGINE_WINDOW_NOTICE_MAX_ENUM = 0x7FFFFFFF
+} osdrop_engine_window_notice;
+/* NOLINTEND(cppcoreguidelines-use-enum-class,performance-enum-size) */
+
+/* A window of this PC on another computer (DEVPLAN Phase 26). */
+typedef struct osdrop_engine_shared_window {
+    uint32_t id;
+    uint8_t device_id[OSDROP_DEVICE_ID_SIZE]; /* the computer that shows it */
+    char app_name[OSDROP_TXT_VALUE_SIZE];     /* NUL-terminated UTF-8 */
+    char title[OSDROP_TXT_VALUE_SIZE];        /* NUL-terminated UTF-8; may be empty */
+} osdrop_engine_shared_window;
+
+typedef struct osdrop_engine_window_state {
+    uint8_t sending;                    /* 1 while a window is on its way */
+    osdrop_engine_window_notice notice; /* until dismissed, or the next window is sent */
+    uint8_t notice_device_id[OSDROP_DEVICE_ID_SIZE]; /* the computer it is about */
+} osdrop_engine_window_state;
+
 /*
  * Starts the engine: loads or creates the identity, starts the mesh and DNS-SD, and reports this
  * PC's monitors. UNSUPPORTED_VERSION: the stored group was written by a newer Osdrop (it is kept).
@@ -219,7 +253,8 @@ OSDROP_ENGINE_API osdrop_result osdrop_engine_screens(osdrop_engine* engine,
 OSDROP_ENGINE_API osdrop_result osdrop_engine_set_corners(osdrop_engine* engine,
                                                           const osdrop_engine_corner* corners,
                                                           size_t count);
-/* Before sleep (peers see PEER_SLEEPING) or quitting. */
+/* Before sleep (peers see PEER_SLEEPING) or quitting; windows on other computers come back first.
+ */
 OSDROP_ENGINE_API osdrop_result osdrop_engine_close_all(osdrop_engine* engine, uint8_t sleeping);
 /* After waking: browses again, so members are found and dialled again. */
 OSDROP_ENGINE_API osdrop_result osdrop_engine_resume(osdrop_engine* engine);
@@ -283,6 +318,30 @@ OSDROP_ENGINE_API osdrop_result osdrop_engine_dismiss_input_notice(osdrop_engine
 /* Connects to OsdropInput again now, without waiting out the delay after a refusal: call it once
    the service is repaired. INPUT_CHANGED follows when the state changes. */
 OSDROP_ENGINE_API osdrop_result osdrop_engine_reconnect_input(osdrop_engine* engine);
+/* Shows the window the user worked in last on the connected member `device_id`: WINDOWS_CHANGED
+   follows, with the window or a notice. INVALID_STATE while another one is on its way. */
+OSDROP_ENGINE_API osdrop_result osdrop_engine_send_window(osdrop_engine* engine,
+                                                          const uint8_t* device_id);
+/* Brings a window back to this PC's own screen; one that is back already is ignored. */
+OSDROP_ENGINE_API osdrop_result osdrop_engine_bring_window_back(osdrop_engine* engine, uint32_t id);
+/* `*out_count` windows of this PC on other computers; BUFFER_TOO_SMALL when they do not fit. */
+OSDROP_ENGINE_API osdrop_result osdrop_engine_shared_windows(osdrop_engine* engine,
+                                                             osdrop_engine_shared_window* out,
+                                                             size_t capacity, size_t* out_count,
+                                                             osdrop_engine_window_state* out_state);
+/* IDs (OSDROP_DEVICE_ID_SIZE bytes each, one after another) of the connected members that can show
+   this PC's windows; BUFFER_TOO_SMALL when `*out_count` of them do not fit in `capacity`. They
+   change with GROUP_CHANGED. */
+OSDROP_ENGINE_API osdrop_result osdrop_engine_window_viewers(osdrop_engine* engine,
+                                                             uint8_t* out_device_ids,
+                                                             size_t capacity, size_t* out_count);
+/* The window osdrop_engine_send_window would send now, or why it would send none. Its id and
+   device_id are zero. */
+OSDROP_ENGINE_API osdrop_result osdrop_engine_front_window(osdrop_engine* engine,
+                                                           osdrop_engine_shared_window* out_window,
+                                                           osdrop_engine_window_notice* out_notice);
+/* Clears the windows' notice. */
+OSDROP_ENGINE_API osdrop_result osdrop_engine_dismiss_window_notice(osdrop_engine* engine);
 
 #ifdef __cplusplus
 } /* extern "C" */

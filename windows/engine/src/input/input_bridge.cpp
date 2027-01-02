@@ -125,6 +125,7 @@ InputBridge::~InputBridge() {
 
 void InputBridge::controlled(bool controlled) {
     const std::scoped_lock lock(mutex_);
+    controlled_soon_ = controlled;
     control_change_ = controlled; // core's releases before it go out first
     wake_.notify_one();
 }
@@ -151,6 +152,28 @@ void InputBridge::press_for_drag(const osdrop_input& press) {
     }
     pending_.push_back(press); // in order with the controller's input, while controlled
     drag_press_ = true;
+    wake_.notify_one();
+}
+
+bool InputBridge::borrow() {
+    if (controlled_soon_ || !connected_) {
+        return false;
+    }
+    const std::scoped_lock lock(mutex_);
+    borrowed_.emplace_back(Borrow{});
+    wake_.notify_one();
+    return true;
+}
+
+void InputBridge::inject_borrowed(const osdrop_input& input) {
+    const std::scoped_lock lock(mutex_);
+    borrowed_.emplace_back(input);
+    wake_.notify_one();
+}
+
+void InputBridge::give_back(std::optional<win::Pixel> cursor) {
+    const std::scoped_lock lock(mutex_);
+    borrowed_.emplace_back(GiveBack{.cursor = cursor});
     wake_.notify_one();
 }
 
@@ -241,13 +264,14 @@ InputBridge::Work InputBridge::take_work() {
     wake_.wait_for(lock, wait, [this] {
         return stopping_ || !pending_.empty() || control_change_.has_value() ||
                !capture_changes_.empty() || watching_changed_ || chords_changed_ || release_drag_ ||
-               reconnect_ || cursor_reload_.ready();
+               !borrowed_.empty() || reconnect_ || cursor_reload_.ready();
     });
     watching_changed_ = false;
     chords_changed_ = false;
     Work work{.inputs = {pending_.begin(), pending_.end()},
               .control = std::exchange(control_change_, std::nullopt),
               .captures = std::exchange(capture_changes_, {}),
+              .borrowed = std::exchange(borrowed_, {}),
               .watching = watching_wanted_,
               .chords = chords_wanted_,
               .release_drag = std::exchange(release_drag_, false),
@@ -268,6 +292,8 @@ void InputBridge::connect() {
     watching_ = false;    // a new OsdropInput watches nothing yet
     chords_sent_.reset(); // and has the default chords
     left_down_ = false;   // and released what the old one pressed
+    borrowing_ = false;
+    connected_ = false;
     {
         const std::scoped_lock lock(forwarder_mutex_);
         forwarder_.reset();
@@ -298,6 +324,7 @@ void InputBridge::connect() {
         refused_delay_ = {};
     }
     const bool reachable = client_ != nullptr;
+    connected_ = reachable;
     if (reachable_ != reachable) {
         group_.set_unavailable(reachable ? kAvailable : kCannotInject);
     }
@@ -338,6 +365,9 @@ void InputBridge::apply(const Work& work) {
             static_cast<void>(client_->send(protocol::HoldDrag{}));
         }
     }
+    if (work.control && *work.control) {
+        end_borrow(); // the controller comes first
+    }
     if (work.control && *work.control != controlled_) {
         controlled_ = *work.control;
         moved_here_.reset();
@@ -358,6 +388,52 @@ void InputBridge::apply(const Work& work) {
     if (work.release_drag && client_) {
         left_down_ = false;
         static_cast<void>(client_->send(protocol::ReleaseDrag{}));
+    }
+    apply_borrowed(work.borrowed);
+}
+
+void InputBridge::apply_borrowed(const std::vector<Borrowed>& steps) {
+    if (!client_ || controlled_) {
+        return;
+    }
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        if (std::holds_alternative<Borrow>(steps[i])) {
+            borrow_keeps_cursor_ = false;
+            continue;
+        }
+        if (const auto* back = std::get_if<GiveBack>(&steps[i])) {
+            end_borrow();
+            if (back->cursor && !borrow_keeps_cursor_) {
+                // A control of its own: what was held came up where the cursor was.
+                static_cast<void>(client_->send(protocol::BeginControl{}));
+                static_cast<void>(
+                    client_->send(protocol::Move{.x = back->cursor->x, .y = back->cursor->y}));
+                static_cast<void>(client_->send(protocol::EndControl{}));
+            }
+            continue;
+        }
+        const auto& input = std::get<osdrop_input>(steps[i]);
+        if (input.kind == OSDROP_INPUT_POINTER && i + 1 < steps.size()) {
+            const auto* next = std::get_if<osdrop_input>(&steps[i + 1]);
+            if (next != nullptr && next->kind == OSDROP_INPUT_POINTER) {
+                continue; // only the newest of a run of moves matters
+            }
+        }
+        if (!borrowing_) { // also after a controller that came and went meanwhile
+            borrowing_ = client_->send(protocol::BeginControl{});
+        }
+        for (const protocol::Request& request :
+             borrowed_injection_.requests(input, caps_lock_on())) {
+            if (!client_->send(request)) {
+                return; // the pipe broke; the next round connects again
+            }
+        }
+    }
+}
+
+void InputBridge::end_borrow() {
+    if (std::exchange(borrowing_, false) && client_) {
+        static_cast<void>(client_->send(protocol::EndControl{}));
     }
 }
 
@@ -437,6 +513,7 @@ void InputBridge::end_capture(const win::CaptureEnd& end) {
         }
         stop_sent = client_->send(protocol::StopCapture{.x = at.x, .y = at.y});
     }
+    borrow_keeps_cursor_ = true;
     {
         const std::scoped_lock lock(forwarder_mutex_);
         forwarder_.release({.x = at.x, .y = at.y});
@@ -592,6 +669,9 @@ void InputBridge::received(const protocol::Report& report) {
         }
         return;
     }
+    if (!capturing_ && listener_.used_locally) {
+        listener_.used_locally();
+    }
     std::optional<win::Forwarded> forwarded;
     {
         const std::scoped_lock lock(forwarder_mutex_);
@@ -603,6 +683,9 @@ void InputBridge::received(const protocol::Report& report) {
 }
 
 void InputBridge::local_input() {
+    if (listener_.used_locally) {
+        listener_.used_locally();
+    }
     const POINT cursor = cursor_position();
     const osdrop_input input{.kind = OSDROP_INPUT_POINTER,
                              .x = cursor.x * kSixteenths,
