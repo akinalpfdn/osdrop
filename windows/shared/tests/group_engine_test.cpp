@@ -299,8 +299,10 @@ private:
 struct Computer {
     explicit Computer(std::uint64_t seed, std::string name,
                       osdrop::win::ClipboardHost* clipboard_host = nullptr,
-                      osdrop::win::WindowPresenter* window_presenter = nullptr)
-        : random_state(seed), clipboard(clipboard_host), windows(window_presenter) {
+                      osdrop::win::WindowPresenter* window_presenter = nullptr,
+                      osdrop::win::WindowSharer* window_sharer = nullptr)
+        : random_state(seed), clipboard(clipboard_host), windows(window_presenter),
+          sharer(window_sharer) {
         engine = start(std::move(name));
     }
     std::unique_ptr<GroupEngine> start(std::string name) {
@@ -308,7 +310,8 @@ struct Computer {
             {.device_name = std::move(name),
              .random = osdrop_random_source{.fill = fill, .context = &random_state},
              .clipboard = clipboard,
-             .windows = windows},
+             .windows = windows,
+             .sharer = sharer},
             store, discovery, events);
         EXPECT_TRUE(created.has_value());
         return created ? std::move(created.value()) : nullptr;
@@ -317,6 +320,7 @@ struct Computer {
     std::uint64_t random_state;
     osdrop::win::ClipboardHost* clipboard;
     osdrop::win::WindowPresenter* windows;
+    osdrop::win::WindowSharer* sharer;
     MemoryStore store;
     FakeDiscovery discovery;
     RecordingEvents events;
@@ -695,6 +699,118 @@ TEST(GroupEngine, ShowsAWindowOfAnotherComputerAndSendsItsInputBack) {
         mac.notes.has("returned " + std::to_string(OSDROP_WINDOW_DRAGGED) + " held at 450"));
 }
 
+class NotingSharer final : public osdrop::win::WindowSharer {
+public:
+    Notes notes;
+
+    void returned(std::uint32_t id, std::uint8_t reason, std::uint16_t grab) override {
+        add(id, "returned " + std::to_string(reason) + " held at " + std::to_string(grab));
+    }
+    void keyframe_needed(std::uint32_t id) override { add(id, "keyframe needed"); }
+    void presence(std::uint32_t id, bool hovered, bool keyboard) override {
+        add(id, std::string("presence ") + (hovered ? "1" : "0") + (keyboard ? "1" : "0"));
+    }
+    void input(std::uint32_t id, const osdrop_input& input) override {
+        add(id, "input " + std::to_string(input.kind) + " at " + std::to_string(input.x) + "," +
+                    std::to_string(input.y));
+    }
+    void resize(std::uint32_t id, std::uint16_t width, std::uint16_t height) override {
+        add(id, "resize " + std::to_string(width) + "x" + std::to_string(height));
+    }
+
+private:
+    void add(std::uint32_t id, const std::string& what) {
+        notes.add(std::to_string(id) + ": " + what);
+    }
+};
+
+/// Two computers of one group, connected.
+void pair(Computer& one, Computer& other) {
+    one.discovery.report(*other.discovery.resolved());
+    other.discovery.report(*one.discovery.resolved());
+    const auto connection = one.engine->pair(other.engine->info().device_id);
+    ASSERT_TRUE(connection.has_value());
+    ASSERT_TRUE(other.events.wait_for([&] { return other.events.codes_unlocked() > 0; }));
+    ASSERT_TRUE(one.events.wait_for([&] { return one.events.codes_unlocked() > 0; }));
+    EXPECT_EQ(one.engine->confirm_pairing(connection.value(), true), OSDROP_OK);
+    EXPECT_EQ(other.engine->confirm_pairing(other.events.code()->first, true), OSDROP_OK);
+    ASSERT_TRUE(one.events.wait_for([&] { return one.events.connected_unlocked() == 1; }));
+}
+
+TEST(GroupEngine, SharesAWindowOfThisPcAndHearsWhatTheOtherComputerDoesWithIt) {
+    NotingSharer sharer;
+    NotingPresenter presenter;
+    Computer pc(8, "PC", nullptr, nullptr, &sharer);
+    Computer viewer(9, "Viewer", nullptr, &presenter);
+    ASSERT_NO_FATAL_FAILURE(pair(pc, viewer));
+
+    osdrop::win::SharedLook look{.pixel_width = 1800,
+                                 .pixel_height = 1200,
+                                 .scale_percent = 200,
+                                 .title = "notes\x07.txt " + std::string(300, 'x')};
+    const auto device = viewer.engine->info().device_id;
+    std::uint32_t id = 0;
+    ASSERT_TRUE(wait_until([&] {
+        const auto shared = pc.engine->share_window(device, look, "Notepad\n", 300);
+        id = shared ? shared.value() : 0;
+        return shared.has_value();
+    }));
+    EXPECT_TRUE(presenter.notes.has("opened Notepad: notes.txt " + std::string(245, 'x') +
+                                    " 1800x1200 200% held at 300"))
+        << "cleaned and cut, so core takes them";
+    look.title = "other";
+    look.pixel_height = 1000;
+    pc.engine->update_window(id, look);
+    EXPECT_TRUE(presenter.notes.has("updated other 1800x1000 200%"));
+    pc.engine->set_window_cursor(id, OSDROP_CURSOR_TEXT);
+    EXPECT_TRUE(presenter.notes.has("cursor 2"));
+    pc.engine->send_window_frame(id, Bytes(5000, 0x5A), true, 1);
+    EXPECT_TRUE(presenter.notes.has("keyframe 5000"));
+
+    const std::string shared = std::to_string(id) + ": ";
+    const osdrop::win::ShownWindow window{.owner = pc.engine->info().device_id,
+                                          .id = presenter.last_id};
+    viewer.engine->request_window_keyframe(window);
+    EXPECT_TRUE(sharer.notes.has(shared + "keyframe needed"));
+    viewer.engine->set_window_presence(
+        window, {.hovered = 1, .keyboard = 0, .modifiers = 0, .caps_lock = 0});
+    EXPECT_TRUE(sharer.notes.has(shared + "presence 10"));
+    osdrop_input press{};
+    press.kind = OSDROP_INPUT_BUTTON;
+    press.action = 1;
+    press.click_count = 1;
+    press.x = 160;
+    press.y = 320;
+    viewer.engine->window_input(window, press);
+    EXPECT_TRUE(
+        sharer.notes.has(shared + "input " + std::to_string(OSDROP_INPUT_BUTTON) + " at 160,320"));
+    viewer.engine->resize_window(window, 960, 1009);
+    EXPECT_TRUE(sharer.notes.has(shared + "resize 960x1009"));
+    viewer.engine->return_window(window, OSDROP_WINDOW_CLOSED_BY_USER, 0);
+    EXPECT_TRUE(sharer.notes.has(shared + "returned 1 held at 0"));
+
+    const auto again = pc.engine->share_window(device, look, "Notepad", std::nullopt);
+    ASSERT_TRUE(again.has_value());
+    EXPECT_TRUE(presenter.notes.has("opened Notepad: other 1800x1000 200%"));
+    pc.engine->close_window(again.value(), OSDROP_WINDOW_BROUGHT_BACK);
+    EXPECT_TRUE(presenter.notes.has("closed"));
+}
+
+TEST(GroupEngine, SharesNoWindowWithAComputerThatShowsNone) {
+    NotingSharer sharer;
+    Computer pc(8, "PC", nullptr, nullptr, &sharer);
+    Computer viewer(9, "Viewer");
+    const osdrop::win::SharedLook look{
+        .pixel_width = 800, .pixel_height = 600, .scale_percent = 100, .title = "a"};
+    const auto device = viewer.engine->info().device_id;
+    EXPECT_EQ(pc.engine->share_window(device, look, "a", std::nullopt).error(),
+              OSDROP_ERROR_INVALID_STATE)
+        << "not connected";
+    ASSERT_NO_FATAL_FAILURE(pair(pc, viewer));
+    EXPECT_EQ(pc.engine->share_window(device, look, "a", std::nullopt).error(),
+              OSDROP_ERROR_NOT_PERMITTED);
+}
+
 osdrop_monitor one_monitor(std::uint8_t key) {
     constexpr std::int32_t kSixteenths = 16;
     osdrop_monitor monitor{};
@@ -710,15 +826,7 @@ osdrop_monitor one_monitor(std::uint8_t key) {
 TEST(GroupEngine, MembersShareTheArrangementAndTakePermissionsAndInputSettings) {
     Computer pc(8, "PC");
     Computer laptop(9, "Laptop");
-    pc.discovery.report(*laptop.discovery.resolved());
-    laptop.discovery.report(*pc.discovery.resolved());
-    const auto connection = pc.engine->pair(laptop.engine->info().device_id);
-    ASSERT_TRUE(connection.has_value());
-    ASSERT_TRUE(laptop.events.wait_for([&] { return laptop.events.codes_unlocked() > 0; }));
-    ASSERT_TRUE(pc.events.wait_for([&] { return pc.events.codes_unlocked() > 0; }));
-    EXPECT_EQ(pc.engine->confirm_pairing(connection.value(), true), OSDROP_OK);
-    EXPECT_EQ(laptop.engine->confirm_pairing(laptop.events.code()->first, true), OSDROP_OK);
-    ASSERT_TRUE(pc.events.wait_for([&] { return pc.events.connected_unlocked() == 1; }));
+    ASSERT_NO_FATAL_FAILURE(pair(pc, laptop));
 
     const osdrop_monitor pc_monitor = one_monitor(1);
     const osdrop_monitor laptop_monitor = one_monitor(2);

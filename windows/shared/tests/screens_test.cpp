@@ -60,4 +60,10 @@ TEST(WindowsScreens, DeviceNamesFitTheWire) {
     EXPECT_EQ(osdrop::win::device_name("   "), "PC");
 }
 
+TEST(WireText, IsCleanedAndCutAtACharacterAndMayBeEmpty) {
+    EXPECT_EQ(osdrop::win::wire_text(" a\tb\x7F ", 255), "ab");
+    EXPECT_EQ(osdrop::win::wire_text("ççç", 5), "çç") << "whole characters only";
+    EXPECT_EQ(osdrop::win::wire_text("\n ", 255), "");
+}
+
 } // namespace

@@ -82,27 +82,31 @@ screen_report(std::span<const PhysicalMonitor> monitors) {
     return report;
 }
 
-std::string device_name(std::string_view computer_name) {
-    std::string name;
+std::string wire_text(std::string_view text, std::size_t max_bytes) {
+    std::string clean;
     std::size_t i = 0;
-    while (i < computer_name.size()) {
-        const auto lead = static_cast<std::uint8_t>(computer_name[i]);
-        const std::size_t length = std::min(sequence_length(lead), computer_name.size() - i);
+    while (i < text.size()) {
+        const auto lead = static_cast<std::uint8_t>(text[i]);
+        const std::size_t length = std::min(sequence_length(lead), text.size() - i);
         const bool control = length == 1 && (lead < 0x20U || lead == 0x7FU);
         if (!control) {
-            if (name.size() + length > kMaxNameBytes) {
+            if (clean.size() + length > max_bytes) {
                 break;
             }
-            name.append(computer_name.substr(i, length));
+            clean.append(text.substr(i, length));
         }
         i += length;
     }
-    const auto first = name.find_first_not_of(' ');
-    const auto last = name.find_last_not_of(' ');
+    const auto first = clean.find_first_not_of(' ');
     if (first == std::string::npos) {
-        return "PC";
+        return {};
     }
-    return name.substr(first, last - first + 1);
+    return clean.substr(first, clean.find_last_not_of(' ') - first + 1);
+}
+
+std::string device_name(std::string_view computer_name) {
+    const std::string name = wire_text(computer_name, kMaxNameBytes);
+    return name.empty() ? "PC" : name;
 }
 
 } // namespace osdrop::win

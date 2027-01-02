@@ -1,4 +1,5 @@
 #include <osdrop/win/group_engine.hpp>
+#include <osdrop/win/screens.hpp>
 
 #include <algorithm>
 #include <iterator>
@@ -15,6 +16,8 @@ constexpr std::uint8_t kTransferStreams = 4;
 constexpr std::uint8_t kScreenLocked = 1;
 /// This PC's drags whose item names are kept for the members that fetch them.
 constexpr std::size_t kRememberedDrags = 32;
+/// What a shared window's title and its app's name may take on the wire.
+constexpr std::size_t kMaxAppNameBytes = 64;
 
 template <std::size_t Size>
 std::array<std::uint8_t, Size> bytes_of(const std::uint8_t* bytes) {
@@ -108,6 +111,14 @@ ShownLook look_of(const osdrop_window_look& look) {
             .pixel_height = look.pixel_height,
             .scale_percent = look.scale_percent,
             .title = look.title};
+}
+
+/// `title` outlives the result.
+osdrop_window_look raw_look(const SharedLook& look, const std::string& title) {
+    return {.pixel_width = look.pixel_width,
+            .pixel_height = look.pixel_height,
+            .scale_percent = look.scale_percent,
+            .title = title.c_str()};
 }
 
 } // namespace
@@ -381,6 +392,7 @@ osdrop_mesh_callbacks GroupEngine::callbacks() {
     drag_callbacks(result);
     send_callbacks(result);
     window_callbacks(result);
+    sharer_callbacks(result);
     result.transfer_progress = [](void* context, const osdrop_transfer_progress* progress) {
         auto* engine = static_cast<GroupEngine*>(context);
         if (progress == nullptr) {
@@ -476,7 +488,71 @@ void GroupEngine::window_callbacks(osdrop_mesh_callbacks& result) const {
     };
 }
 
+WindowSharer& GroupEngine::sharer(void* context) {
+    return *static_cast<GroupEngine*>(context)->config_.sharer;
+}
+
+void GroupEngine::sharer_callbacks(osdrop_mesh_callbacks& result) const {
+    if (config_.sharer == nullptr) {
+        return;
+    }
+    result.window_returned = [](void* context, std::uint32_t id, std::uint8_t reason,
+                                std::uint16_t grab) { sharer(context).returned(id, reason, grab); };
+    result.window_keyframe_needed = [](void* context, std::uint32_t id) {
+        sharer(context).keyframe_needed(id);
+    };
+    result.window_presence = [](void* context, std::uint32_t id, std::uint8_t hovered,
+                                std::uint8_t keyboard) {
+        sharer(context).presence(id, hovered == 1, keyboard == 1);
+    };
+    result.window_input = [](void* context, std::uint32_t id, const osdrop_input* input) {
+        if (input != nullptr) {
+            sharer(context).input(id, *input);
+        }
+    };
+    result.window_resize = [](void* context, std::uint32_t id, std::uint16_t width,
+                              std::uint16_t height) { sharer(context).resize(id, width, height); };
+}
+
+Expected<std::uint32_t, osdrop_result>
+GroupEngine::share_window(const ViewerId& viewer, const SharedLook& look,
+                          const std::string& app_name, std::optional<std::uint16_t> grab) {
+    using Result = Expected<std::uint32_t, osdrop_result>;
+    const std::string title = wire_text(look.title, kMaxTitleBytes);
+    const std::string app = wire_text(app_name, kMaxAppNameBytes);
+    const osdrop_window_look raw = raw_look(look, title);
+    std::uint32_t id = 0;
+    const osdrop_result result = osdrop_mesh_share_window(mesh_, viewer.data(), &raw, app.c_str(),
+                                                          grab ? &*grab : nullptr, &id);
+    return result == OSDROP_OK ? Result(id) : Result::failure(result);
+}
+
 // Each fails only for a window that went away meanwhile.
+
+void GroupEngine::update_window(std::uint32_t id, const SharedLook& look) {
+    const std::string title = wire_text(look.title, kMaxTitleBytes);
+    const osdrop_window_look raw = raw_look(look, title);
+    static_cast<void>(osdrop_mesh_update_window(mesh_, id, &raw));
+}
+
+void GroupEngine::send_window_frame(std::uint32_t id, std::span<const std::uint8_t> annexb,
+                                    bool keyframe, std::uint64_t capture_time_us) {
+    const std::uint8_t whole = keyframe ? 1 : 0;
+    const osdrop_video_frame frame{.data = annexb.data(),
+                                   .size = annexb.size(),
+                                   .capture_time_us = capture_time_us,
+                                   .keyframe = whole,
+                                   .codec_config = whole};
+    static_cast<void>(osdrop_mesh_send_window_frame(mesh_, id, &frame));
+}
+
+void GroupEngine::close_window(std::uint32_t id, osdrop_window_close_reason reason) {
+    static_cast<void>(osdrop_mesh_close_window(mesh_, id, reason));
+}
+
+void GroupEngine::set_window_cursor(std::uint32_t id, osdrop_cursor_kind kind) {
+    static_cast<void>(osdrop_mesh_set_window_cursor(mesh_, id, kind));
+}
 
 void GroupEngine::return_window(const ShownWindow& window, osdrop_window_return_reason reason,
                                 std::uint16_t grab) {

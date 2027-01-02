@@ -10,6 +10,7 @@
 #include <osdrop/win/expected.hpp>
 #include <osdrop/win/network_drag.hpp>
 #include <osdrop/win/sent_files.hpp>
+#include <osdrop/win/shared_windows.hpp>
 #include <osdrop/win/shown_windows.hpp>
 
 #include <array>
@@ -205,7 +206,9 @@ inline constexpr std::uint32_t kAvailableFeatures =
     OSDROP_FEATURE_TAKES_CONTROL | OSDROP_FEATURE_CLIPBOARD | OSDROP_FEATURE_FILES |
     OSDROP_FEATURE_DRAG_SOURCE | OSDROP_FEATURE_DRAG_TARGET;
 
-class GroupEngine final : public drag::DragTransfers, public WindowOwnerLink {
+class GroupEngine final : public drag::DragTransfers,
+                          public WindowOwnerLink,
+                          public WindowViewerLink {
 public:
     struct Config {
         std::string device_name; ///< 1 to 64 bytes of UTF-8
@@ -220,6 +223,8 @@ public:
         /// Shows other computers' windows, and outlives the engine; none: windows are not taken,
         /// and OSDROP_FEATURE_WINDOWS is not announced.
         WindowPresenter* windows = nullptr;
+        /// Shares this PC's windows, and outlives the engine; none: none are shared.
+        WindowSharer* sharer = nullptr;
         /// Where files phones send arrive (Downloads); empty: sends are declined.
         std::filesystem::path downloads;
     };
@@ -319,6 +324,15 @@ public:
     void resize_window(const ShownWindow& window, std::uint16_t width,
                        std::uint16_t height) override;
     void window_input(const ShownWindow& window, const osdrop_input& input) override;
+    // WindowViewerLink: this PC's windows shown on other computers.
+    [[nodiscard]] Expected<std::uint32_t, osdrop_result>
+    share_window(const ViewerId& viewer, const SharedLook& look, const std::string& app_name,
+                 std::optional<std::uint16_t> grab) override;
+    void update_window(std::uint32_t id, const SharedLook& look) override;
+    void send_window_frame(std::uint32_t id, std::span<const std::uint8_t> annexb, bool keyframe,
+                           std::uint64_t capture_time_us) override;
+    void close_window(std::uint32_t id, osdrop_window_close_reason reason) override;
+    void set_window_cursor(std::uint32_t id, osdrop_cursor_kind kind) override;
     /// The shared clipboard; null without a ClipboardHost. Its copied() runs on the clipboard
     /// thread.
     [[nodiscard]] ClipboardSync* clipboard() { return clipboard_.get(); }
@@ -345,6 +359,10 @@ private:
     void window_callbacks(osdrop_mesh_callbacks& result) const;
     /// The presenter of the engine a callback is for; only called when there is one.
     static WindowPresenter& presenter(void* context);
+    /// Core's callbacks for this PC's own windows shown elsewhere.
+    void sharer_callbacks(osdrop_mesh_callbacks& result) const;
+    /// The sharer of the engine a callback is for; only called when there is one.
+    static WindowSharer& sharer(void* context);
     /// Core's callbacks for files a phone sends.
     static void send_callbacks(osdrop_mesh_callbacks& result);
     /// The name of a dragged or sent item, from the names kept as it was offered.

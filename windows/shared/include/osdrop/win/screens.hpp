@@ -8,6 +8,7 @@
 #include <osdrop/win/expected.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -44,6 +45,10 @@ struct PhysicalMonitor {
 /// The monitors for osdrop_mesh_set_screens; fails for monitors a ScreenReport cannot carry.
 [[nodiscard]] Expected<std::vector<osdrop_monitor>, osdrop_result>
 screen_report(std::span<const PhysicalMonitor> monitors);
+
+/// Text as it may travel: control characters dropped, cut to `max_bytes` of UTF-8 at a character
+/// boundary, without spaces at its ends.
+[[nodiscard]] std::string wire_text(std::string_view text, std::size_t max_bytes);
 
 /// The computer name other computers show: control characters dropped, cut to the 64 bytes a
 /// name may have on the wire at a character boundary, "PC" when nothing is left.
