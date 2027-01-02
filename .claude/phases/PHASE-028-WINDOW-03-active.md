@@ -166,7 +166,7 @@ From Osplay's documentation. Answered by the measurements of 2027-01-01 below:
 - Left for the real Mac (step 3): input while the PC's own mouse is captured, edge crossings, UAC and the lock screen, an
   elevated window, and Explorer, Chrome and Visual Studio.
 - 2027-01-02, step 3 on the Mac: the decoder, the renderer and the window are written and unit tested, and the Mac
-  announces the windows feature (docs/ARCHITECTURE.md, "Shared windows"). Not yet used with a PC.
+  announces the windows feature (docs/ARCHITECTURE.md, "Shared windows").
   - User decision: the icon is the one of the app on the other computer, shown in the Dock and in ⌘Tab. The new message
     WindowIcon (0x6C) and its C API are in core, and the Mac shows an icon that arrives. Nobody sends one yet.
   - Both computers need a build of this commit or later before one sends an icon: an older one ends the session at a
@@ -176,3 +176,8 @@ From Osplay's documentation. Answered by the measurements of 2027-01-01 below:
     one pixel wide keep a contrast of 254 of 255, so the picture lands pixel for pixel. The window opens without taking
     the keyboard, the click that brings it up reaches the app, ⌘W arrives whole with every key coming up again, ⌘Q asks
     to close only the window, and zooming asks for one size. A display that is not Retina is not measured.
+- 2027-01-02, go/no-go of step 3, the user's verdict after using a PC window on the Mac: go. Sharpness (an external monitor
+  was asked about too) and latency are fine, another size arrives, and closing gives the window back to its place. Also
+  fine: resizing one of two windows (cursor and second monitor of the PC), and a maximised window keeping its normal size.
+- Left of step 3, not tried or not reported: input while the PC's own mouse is captured, edge crossings beside a shared
+  window, UAC and the lock screen, an elevated window, Explorer and Visual Studio; the app's icon (the PC's part).
