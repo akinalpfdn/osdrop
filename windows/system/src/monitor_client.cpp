@@ -8,7 +8,7 @@ namespace osdrop::sys {
 namespace {
 
 constexpr DWORD kBusyWaitMilliseconds = 2000;
-constexpr DWORD kReplyTimeoutMilliseconds = 30'000;
+constexpr DWORD kReplyTimeoutMilliseconds = 15'000;
 constexpr ULONG kServiceSession = 0; // only services run there
 
 } // namespace
@@ -40,6 +40,9 @@ MonitorClient::MonitorClient(UniqueHandle pipe) : pipe_(std::move(pipe)), done_(
 
 std::optional<win::monitor::Reply> MonitorClient::ask(const win::monitor::Request& request) {
     const std::scoped_lock lock(mutex_);
+    if (std::exchange(broken_, true)) {
+        return std::nullopt;
+    }
     win::monitor::Bytes bytes = win::monitor::encode(request);
     std::array<std::uint8_t, win::monitor::kMaxMessageSize> buffer{};
     OVERLAPPED overlapped{};
@@ -59,6 +62,7 @@ std::optional<win::monitor::Reply> MonitorClient::ask(const win::monitor::Reques
     }
     const auto reply =
         win::monitor::decode_reply(std::span<const std::uint8_t>(buffer.data(), received));
+    broken_ = !reply;
     return reply ? std::optional(reply.value()) : std::nullopt;
 }
 

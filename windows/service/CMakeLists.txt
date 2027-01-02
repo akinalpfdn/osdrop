@@ -1,4 +1,5 @@
 add_executable(osdrop_service
+    src/driver_pipe.cpp
     src/installer.cpp
     src/launcher.cpp
     src/main.cpp

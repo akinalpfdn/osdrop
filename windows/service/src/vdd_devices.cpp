@@ -1,5 +1,6 @@
 #include "vdd_devices.hpp"
 
+#include "driver_pipe.hpp"
 #include "setup_api.hpp"
 #include "vdd_driver.hpp"
 
@@ -116,6 +117,26 @@ bool change_state(Device& device, DWORD state) {
            SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, device.set.get(), &device.data) != FALSE;
 }
 
+/// Both leave the reason of a failure for last_error(), which ending the waker could change.
+bool stop_device(Device& device) {
+    std::optional<DriverPipeWaker> waker(std::in_place);
+    const bool stopped = change_state(device, DICS_DISABLE);
+    const DWORD error = GetLastError();
+    waker.reset();
+    SetLastError(error);
+    return stopped;
+}
+
+bool remove_device(Device& device) {
+    std::optional<DriverPipeWaker> waker(std::in_place); // it may run
+    const bool removed =
+        SetupDiCallClassInstaller(DIF_REMOVE, device.set.get(), &device.data) != FALSE;
+    const DWORD error = GetLastError();
+    waker.reset();
+    SetLastError(error);
+    return removed;
+}
+
 struct NodeState {
     bool running = false;
     ULONG problem = 0;
@@ -178,7 +199,7 @@ Result VddDevices::prepare(std::size_t index) {
         // Osplay's uninstaller took its driver; a new device gets the one that is there now.
         log_.info("Replacing the virtual monitor device " + sys::log_text(instance) +
                   ", whose driver was removed");
-        if (!SetupDiCallClassInstaller(DIF_REMOVE, present->set.get(), &present->data)) {
+        if (!remove_device(*present)) {
             log_.error("Cannot remove it: " + last_error());
             return Result::DeviceFailed;
         }
@@ -200,7 +221,7 @@ Result VddDevices::add_device(std::size_t index) {
                          DIIDFLAG_NOFINISHINSTALLUI, &reboot)) {
         const DWORD error = GetLastError();
         // Without its driver it would stay behind as an unknown device.
-        static_cast<void>(SetupDiCallClassInstaller(DIF_REMOVE, device.set.get(), &device.data));
+        static_cast<void>(remove_device(device));
         log_.error("Cannot install the driver on a virtual monitor device: error " +
                    std::to_string(error));
         return means_no_driver(error) ? Result::DriverMissing : Result::DeviceFailed;
@@ -249,7 +270,7 @@ bool VddDevices::stop(std::size_t index) {
     if (!device) {
         return true; // somebody removed it
     }
-    const bool changed = change_state(*device, DICS_DISABLE);
+    const bool changed = stop_device(*device);
     const std::string error = last_error();
     // Windows may accept the change and still keep the device running until a restart.
     if (state_of(instance).running) {
@@ -272,9 +293,7 @@ bool remove_vdd_devices() {
     bool all = true;
     for (const std::wstring& instance : present_devices()) {
         auto device = open_device(instance);
-        all = device &&
-              SetupDiCallClassInstaller(DIF_REMOVE, device->set.get(), &device->data) != FALSE &&
-              all;
+        all = device && remove_device(*device) && all;
     }
     return all;
 }

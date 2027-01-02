@@ -147,6 +147,9 @@ Adding and removing a monitor needs administrator rights, so `OsdropService` doe
   refuses it there when nobody on this PC has accepted its publisher, SignPath Foundation; the
   installer, where the user is present, is where Windows can ask. Osdrop never adds the publisher to
   the trusted ones itself.
+- The driver's own pipe is open to every user, who can also open one of the same name. The service
+  connects to it while it stops a monitor, as an anonymous client, so whoever answers cannot act as
+  the service. It sends and reads nothing.
 
 ## Non-goals
 
